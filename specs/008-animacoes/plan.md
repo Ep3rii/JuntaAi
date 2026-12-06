@@ -24,6 +24,10 @@ de animações dentro da interface e jogos") e que os jogos das specs 009 a 019 
   (`juntaai.reduceMotion`) → `<html data-motion="reduce">` aplicado antes do primeiro quadro por um
   script pequeno no `<head>`; a opção fica na folha **Aparência** (compartilhada com a feature 007;
   se a 008 chegar antes, ela cria a folha só com a seção Movimento).
+- **Acerto com a 007 (T002)**: a 007 chegou antes (3.3.0) — a 008 **estende** `public/js/theme-boot.js`
+  (bloco de movimento, em vez de criar `prefs-boot.js`; as páginas já o carregam antes do `app.css`) e
+  registra a seção `movimento` (ordem 20) com `registerAppearanceSection()` do `public/js/appearance.js`
+  existente (vai para `div.appearance-extra`; o botão `#appearance` e a janela são os da 007).
 - **Sem replay**: primeira pintura de cada componente nunca anima; o movimento fica suspenso enquanto
   a página está em segundo plano e, depois de (re)conectar, até o primeiro `state` recebido ser
   pintado (`resumeMotion()`, teto de 3 s), por mais que a rede demore.

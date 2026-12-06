@@ -5,6 +5,7 @@
 import { h, modal } from './ui.js';
 import { icon } from './icons.js';
 import { initTheme, getPreference, setPreference, getSystemTheme, onThemeChange, onSystemThemeChange } from './theme.js';
+import { reduceMotionPref, setReduceMotion, onMotionChange } from './motion.js';
 
 /** Seções registradas (`id` → `{ id, order, render }`); registrar de novo o mesmo `id` substitui. */
 const sections = new Map();
@@ -89,6 +90,52 @@ function renderThemeSection() {
 }
 
 registerAppearanceSection({ id: 'tema', order: 10, render: renderThemeSection });
+
+const MOTION_NOTE_APP = 'Telas e jogos trocam na hora, sem movimento.';
+const MOTION_NOTE_OS = 'O aparelho já pede menos movimento.';
+
+/**
+ * Seção `movimento` (feature 008, T027): interruptor "Reduzir animações".
+ * Contrato: specs/008-animacoes/contracts/motion-ui.md › Folha "Aparência" e data-model.md ›
+ * EstadoDeMovimento (`checked = os || app`, `disabled = os`) e PreferenciaReduzirAnimacoes.
+ * Mudar vale na hora (`setReduceMotion`), sem fechar a janela nem recarregar.
+ */
+function renderMotionSection() {
+  const note = h('p.small.muted', { id: 'reduce-motion-note' }, MOTION_NOTE_APP);
+  const input = h('input', {
+    type: 'checkbox',
+    id: 'reduce-motion',
+    role: 'switch',
+    'aria-describedby': 'reduce-motion-note',
+    onchange: () => {
+      if (input.disabled) return;
+      setReduceMotion(input.checked);
+      sync();
+    },
+  });
+
+  function sync() {
+    const { app, os } = reduceMotionPref();
+    input.checked = Boolean(os || app);
+    input.disabled = Boolean(os);
+    note.textContent = os ? MOTION_NOTE_OS : MOTION_NOTE_APP;
+  }
+  sync();
+
+  const off = onMotionChange(sync);
+  return {
+    el: h(
+      'section.appearance-section',
+      { 'data-section': 'movimento' },
+      h('h3.appearance-heading', null, 'Movimento'),
+      h('label.switch-row', { for: 'reduce-motion' }, h('span.switch-row-label', null, 'Reduzir animações'), input),
+      note
+    ),
+    cleanup: () => off(),
+  };
+}
+
+registerAppearanceSection({ id: 'movimento', order: 20, render: renderMotionSection });
 
 /** Monta uma seção; aceita um nó ou `{ el, cleanup }`. */
 function mount(section, cleanups) {

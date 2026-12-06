@@ -50,12 +50,14 @@ export function parseAddress(raw) {
  * `theme` entra sempre que é `auto`, `light` ou `dark`: assim a volta ao Automático também chega à
  * sala que já guardou Claro ou Escuro (specs/007-tema-claro-escuro/contracts/appearance-ui.md ›
  * URL do jogador).
+ * `reduceMotion: true` (008) acrescenta `#motion=reduce`: o fragmento nunca vai para a rede. Só a opção
+ * ligada viaja; assim, entrar de novo não desliga a que o jogador ligou dentro da sala.
  */
-export function playerUrl(base, { name, app, theme } = {}) {
+export function playerUrl(base, { name, app, theme, reduceMotion } = {}) {
   const qs = new URLSearchParams();
   if (app) qs.set('app', '1');
   if (name) qs.set('name', name);
   if (theme === 'auto' || theme === 'light' || theme === 'dark') qs.set('theme', theme);
   const q = qs.toString();
-  return q ? `${base}?${q}` : base;
+  return `${base}${q ? `?${q}` : ''}${reduceMotion === true ? '#motion=reduce' : ''}`;
 }

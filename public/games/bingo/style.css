@@ -1,5 +1,7 @@
 /* Bingo — estilos do jogo. Só tokens de contracts/theme-tokens.md (feature 007): bolas --ball-*,
-   cartela --paper-*, marcado --mark-*, confete --confetti-*. */
+   cartela --paper-*, marcado --mark-*. Movimento (008): sorteio, histórico, marcar, anúncio e recusa
+   pela biblioteca (/js/motion.js); a celebração é a `.motion-celebrate` de /css/app.css (confete nas
+   cores --confetti-1..4). Aqui só o laço `motion-pulsar` do BINGO! pronto e o anel de `destacar`. */
 .l-B { --c: var(--ball-b); }
 .l-I { --c: var(--ball-i); }
 .l-N { --c: var(--ball-n); }
@@ -57,15 +59,6 @@
 .ball.sm { --size: 46px; }
 .ball.lg { --size: 96px; }
 .ball.xl { --size: min(220px, 52vw); }
-
-.ball.pop {
-  animation: ball-pop 0.55s cubic-bezier(0.2, 1.6, 0.4, 1);
-}
-
-@keyframes ball-pop {
-  0% { transform: scale(0.2) rotate(-200deg); opacity: 0; }
-  100% { transform: scale(1) rotate(0); opacity: 1; }
-}
 
 .ball-stage {
   display: grid;
@@ -158,7 +151,6 @@
 .board-cell.last {
   outline: 3px solid var(--highlight-text);
   outline-offset: 1px;
-  animation: pulse 1.2s ease-in-out 2;
 }
 
 .board.mini {
@@ -188,10 +180,6 @@
     border-radius: 6px;
     font-size: clamp(0.75rem, 3.6vw, 1rem);
   }
-}
-
-@keyframes pulse {
-  50% { transform: scale(1.15); }
 }
 
 /* ---------- ranking / registro ---------- */
@@ -238,7 +226,22 @@
 
 /* ---------- vencedores ---------- */
 .winners {
+  position: relative;
   border-color: var(--accent);
+}
+
+/* Anel/brilho de `destacar` no anúncio do vencedor (bingo-anuncio; motion-ui.md › Regras de CSS):
+   invisível parado, a biblioteca só acende e apaga a opacidade. */
+.winners::after,
+.winner-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 3px solid var(--motion-glow);
+  box-shadow: 0 0 12px var(--motion-glow);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .winner + .winner {
@@ -321,7 +324,6 @@
   inset: 8%;
   border-radius: 50%;
   border: 3px solid var(--mark-edge);
-  animation: dab 0.18s ease-out;
 }
 
 .card .cell.free {
@@ -369,10 +371,6 @@
   margin-top: 6px;
   font-weight: 700;
   min-height: 1.4em;
-}
-
-@keyframes dab {
-  from { transform: scale(0.3); opacity: 0; }
 }
 
 /* ---------- jogador ---------- */
@@ -430,6 +428,7 @@ body:has(.host-play-pane .claim-bar) {
 }
 
 .winner-banner {
+  position: relative;
   margin-top: 16px;
   padding: 14px 16px;
   border-radius: var(--radius);
@@ -438,8 +437,7 @@ body:has(.host-play-pane .claim-bar) {
   text-align: center;
 }
 
-.winner-banner .muted,
-.bingo-celebrate .muted {
+.winner-banner .muted {
   color: var(--accent-ink);
 }
 
@@ -486,79 +484,28 @@ body:has(.host-play-pane .claim-bar) {
   box-shadow: var(--shadow);
 }
 
+/* BINGO! pronto (bingo-pronto): estado estático visível em qualquer modo (anel de destaque além da
+   cor); o laço `pulsar` (escala 1 → 1,06, 900 ms = 1,5 × --dur-game-max, alternado) só com
+   movimento e só enquanto `.ready` vale. */
 .bingo-btn.ready {
-  animation: ready 0.9s ease-in-out infinite;
+  box-shadow: 0 0 0 4px var(--highlight), var(--shadow);
 }
 
-@keyframes ready {
-  50% { transform: scale(1.05); box-shadow: 0 8px 36px var(--halo-ring); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion="full"] .bingo-btn.ready {
+    animation: motion-pulsar calc(var(--dur-game-max) * 1.5) var(--ease-move) infinite alternate;
+  }
 }
 
-/* ---------- celebração ---------- */
-.bingo-celebrate {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: var(--overlay);
-  z-index: 60;
-  animation: fade 0.2s ease;
-  cursor: pointer;
+@keyframes motion-pulsar {
+  from {
+    transform: scale(1);
+  }
+
+  to {
+    transform: scale(1.06);
+  }
 }
-
-.bingo-celebrate .box {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-radius: 28px;
-  padding: 28px 36px;
-  text-align: center;
-  box-shadow: var(--shadow);
-  animation: ball-pop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1);
-  max-width: 90vw;
-}
-
-.bingo-celebrate .title {
-  font-size: clamp(3rem, 16vw, 6rem);
-  font-weight: 900;
-  letter-spacing: 4px;
-  line-height: 1;
-}
-
-.bingo-celebrate .sub {
-  font-size: 1.3rem;
-  font-weight: 800;
-  margin: 10px 0 6px;
-  overflow-wrap: anywhere;
-}
-
-.confetti {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 70;
-  overflow: hidden;
-}
-
-.confetti i {
-  position: absolute;
-  top: -12px;
-  width: 9px;
-  height: 14px;
-  border-radius: 2px;
-  animation: fall linear forwards;
-}
-
-/* Cores do confete pela posição (client.js põe .c0 … .c4). */
-.confetti .c0 { background: var(--confetti-1); }
-.confetti .c1 { background: var(--confetti-2); }
-.confetti .c2 { background: var(--confetti-3); }
-.confetti .c3 { background: var(--confetti-4); }
-.confetti .c4 { background: var(--confetti-5); }
-
-@keyframes fall {
-  to { top: 105%; transform: translateX(40px) rotate(720deg); }
-}
-
 
 /* ---------- faixa de paisagem baixa (LS): celular deitado, até 500 px de altura ----------
    Contrato: specs/005-navegacao-etapas/contracts/layout.md. Layout essencial só com classes

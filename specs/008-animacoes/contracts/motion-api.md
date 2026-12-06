@@ -62,31 +62,42 @@ export function ghost(el)                          // fantasma na .motion-layer 
 
 // Movimentos nomeados
 export function entrar(el, { from = 'below' | 'left' | 'right' | 'pop' | 'bounce' | 'fade' | 'dim', ...o })
-export function sair(el, { to = 'below' | 'left' | 'right' | 'fade', ...o })   // tira el do DOM e anima o fantasma
-export function selecionar(el, { off = false, ...o })
+export function sair(el, { to = 'below' | 'left' | 'right' | 'fade', keep = false, ...o })
+// tira el do DOM e anima o fantasma; keep: el fica (quem chama o esconde)
+export function selecionar(el, { off = false, badge, ...o })                   // badge: selo que aparece junto
 export function destacar(el, o)                    // uma vez, nunca em laço
 export function recusar(el, o)
 export function deslocar(el, fromRect, { cells = 1, ...o })                      // FLIP
-export function cair(el, { rows, ...o })
-export function virar(els, applyFace, o)           // applyFace() aplica a face nova (estado final) antes do movimento
-export function capturar(el, o)                    // tira el do DOM e anima o fantasma
+export function cair(el, { rows, cell, ...o })     // cell: passo entre linhas em px (padrão: altura de el)
+export function virar(els, applyFace, o)           // um elemento ou lista; applyFace() aplica a face nova (estado final)
+// antes do movimento, sempre uma vez (também sem movimento), nos MESMOS elementos (trocado = não anima)
+export function capturar(el, o)                    // tira el do DOM e anima o fantasma; aceita keep
 export function rolarDado(el, o)                   // o valor do host já está no DOM
 export function revelar(el, applyContent, o)
-export function contarTempo(bar, { endsAt, total, now = Date.now() }) // → { stop() }
+export function contarTempo(bar, { endsAt, total, now = Date.now() }) // → { stop() }; chame stop() no unmount
 // a barra recebe primeiro o estado final (scaleX(0)) e anima do restante até 0; se for cancelada
 // (página oculta, reduzir, cancelMotion), volta aos degraus de 1 s calculados por endsAt e, com o
-// movimento de volta, recomeça do tempo restante — nunca fica vazia antes da hora
-export function comemorar({ mascot = true, mascotEl, confetti = true, title, subtitle, area = 'full' | 'compact' })
-// → { close() }; sobreposição .motion-celebrate fecha sozinha em 3000 ms ou com um toque (o toque só fecha);
+// movimento de volta, recomeça do tempo restante — nunca fica vazia antes da hora; stop() deixa a
+// barra onde está e uma segunda chamada na mesma barra substitui a primeira
+export function comemorar({ mascot = true, mascotEl, confetti = true, title, subtitle, area = 'full' | 'compact', moment })
+// → { close(), el }; sobreposição .motion-celebrate fecha sozinha em 3000 ms ou com um toque (o toque só fecha);
 // com mascotEl (ex.: img.match-win-mascot já na tela), só faz o pulo nesse elemento, sem sobreposição
 
 // Listas
 export function stagger(els, { moment } = {})      // entrada em sequência (staggerDelays)
-export function animateList(container, keyOf, rebuild, { moment } = {}) // entradas, saídas e reposicionamentos
+export function animateList(container, keyOf, rebuild, { moment, leaveMoment, moveMoment, from } = {})
+// entradas, saídas e reposicionamentos; a 1ª chamada num container só pinta (use sempre o mesmo elemento)
 
 // Evento para testes (sempre que uma animação da biblioteca nasce)
 // document.dispatchEvent(new CustomEvent('juntaai:motion', { detail: { name, moment, duration, delay, category } }))
 ```
+
+Use `cair()`, `virar()` e `revelar()`, não `play(el, 'cair' | 'virar' | 'revelar')`: só as funções
+aplicam a curva por trecho e criam o fantasma. Cada peça do confete gera o próprio evento (uma vitória
+no Bingo emite 37 `comemorar`: 1 pulo e 36 peças).
+
+Tabuleiros de `match-ui.js`: `update` recebe nas opções `manyTables` (painel do host com 2 ou mais
+mesas); nesse caso o tabuleiro não anima, só o cartão recebe `destacar`.
 
 `pressionar`, `aguardar` e `pulsar` são só CSS (classes/seletores em
 [motion-ui.md](./motion-ui.md)); estão em `MOTIONS` para o catálogo e os testes.

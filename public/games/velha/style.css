@@ -1,6 +1,8 @@
 /* Jogo da Velha — estilos do tabuleiro. Só tokens de contracts/theme-tokens.md (feature 007):
    tabuleiro --board*, X --piece-a, O --piece-b; X e O também diferem pela forma (FR-014).
-   A interface de mesas comum (placar, fila, mesas) fica em /css/app.css › Base de partidas. */
+   A interface de mesas comum (placar, fila, mesas) fica em /css/app.css › Base de partidas.
+   Movimento (008): jogada, linha vencedora e empate pela biblioteca (/js/motion.js); aqui só os
+   estados estáticos (casas `win`, tabuleiro esmaecido) e o anel de `destacar`. */
 
 .velha-board {
   --gap: 8px;
@@ -23,6 +25,7 @@
 
 .velha-cell {
   /* casas >= 44 px mesmo em 320 px (constituição, princípio II) */
+  position: relative;
   min-width: 44px;
   min-height: 44px;
   aspect-ratio: 1;
@@ -70,9 +73,23 @@
   border-color: var(--highlight-text);
 }
 
-/* Deu velha: todas as casas apagadas por igual (ninguém completou uma linha). */
-.velha-board.is-draw .velha-cell {
-  opacity: 0.55;
+/* Anel/brilho de `destacar` (linha vencedora; motion-ui.md › Regras de CSS): invisível parado, a
+   biblioteca só acende e apaga a opacidade. Dentro da casa (não muda tamanho nem área de toque). */
+.velha-cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 3px solid var(--motion-ring);
+  box-shadow: 0 0 10px var(--motion-glow);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Deu velha: o tabuleiro inteiro esmaecido por igual (ninguém completou uma linha); o esmaecer é o
+   `entrar(dim)` da biblioteca (turno-empate), que termina nesta opacidade natural. */
+.velha-board.is-draw {
+  opacity: 0.6;
 }
 
 /* Na lista do host (várias mesas), o tabuleiro fica menor. */
@@ -82,45 +99,6 @@
 
 .match-ui.is-host .velha-cell {
   font-size: clamp(26px, 8vw, 44px);
-}
-
-/* Animações curtas (marca entrando, linha vencedora); desligadas com prefers-reduced-motion. */
-@media (prefers-reduced-motion: no-preference) {
-  .velha-cell.placed {
-    animation: velha-pop 220ms ease-out;
-  }
-
-  .velha-cell.win {
-    animation: velha-win 900ms ease-in-out 2;
-  }
-
-  .velha-cell {
-    /* sem transição de cor: a troca de tema é instantânea (007, research.md › Decisão 12) */
-    transition: opacity 200ms ease;
-  }
-}
-
-@keyframes velha-pop {
-  from {
-    transform: scale(0.6);
-    opacity: 0.2;
-  }
-
-  to {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-@keyframes velha-win {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  50% {
-    transform: scale(1.06);
-  }
 }
 
 /* ---------- Layout responsivo (SC-004): 320 px → tablet em paisagem ---------- */

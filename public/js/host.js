@@ -1,6 +1,7 @@
 // Painel do host: convite (QR), jogadores, catálogo e jogo ativo.
 import { icon, mascot, gameArt } from './icons.js';
-import { h, clear, fill, add, toast, setStatus, modal, speak, keepAwake, vibrate, voiceEnabled, setVoiceEnabled, avatar, confirmDialog } from './ui.js';
+import { h, clear, fill, add, toast, setStatus, firstPaintDone, modal, speak, keepAwake, vibrate, voiceEnabled, setVoiceEnabled, avatar, confirmDialog } from './ui.js';
+import { entrar, destacar, animateList, cancelMotion } from './motion.js';
 import { post, getInfo, connect, setTransport } from './net.js';
 import { createGameSlot } from './games.js';
 import { qrSvg } from '../core/api.js';
@@ -51,6 +52,8 @@ let info = null;
 let lobby = null;
 let gameActive = null; // id do jogo ativo
 let conn = null;
+/** Algum `state` já foi pintado nesta página (linha de base da ida ao jogo / volta ao lobby). */
+let painted = false;
 
 // Elementos persistentes (para não perder foco/rolagem a cada atualização).
 const lobbyView = h('div.grid-2');
@@ -157,9 +160,14 @@ tabs.addEventListener('keydown', (e) => {
  * altura da tela e as áreas rolando sozinhas) e desliga para lobby, sala encerrada, chave, erro e
  * "Criando a sala…" (rolagem normal da página).
  */
-function showContent(node, { game = false } = {}) {
+function showContent(node, { game = false, moment = null } = {}) {
+  // 008: o que animava no conteúdo anterior termina no estado final antes da troca.
+  cancelMotion(app);
   document.body.classList.toggle('in-game', game);
   fill(app, node);
+  // Ida ao jogo e volta ao lobby: mesma entrada para todos os jogos (`ida-jogo` | `volta-lobby`). O jogo
+  // entra só por opacidade: um `transform` tiraria do lugar as barras fixas dele (como no jogador).
+  if (moment) entrar(node, { from: moment === 'ida-jogo' ? 'fade' : 'below', moment });
 }
 
 function syncPlay(playing) {
@@ -383,28 +391,31 @@ function openInviteModal() {
 
 // ---------- jogadores e catálogo ----------
 
-/** Lista de jogadores com o botão de remover (lobby e janela "Jogadores" durante o jogo). */
-function playersList(players) {
-  if (!players.length) return h('div.empty.wait-card', null, mascot('mascot', 'esperando', { halo: true }), h('p', { style: { margin: 0 } }, 'Ninguém entrou ainda. Mostre o QR code!'));
+/** Item da lista de jogadores (`li[data-key=<id>]`, chave das entradas e saídas animadas). */
+function playerItem(p) {
   return h(
-    'ul.players',
-    null,
-    players.map((p) =>
-      h(
-        'li',
-        null,
-        avatar(p.name),
-        h('span.name', null, p.name, p.connected ? null : h('span.muted.small', null, ' · desconectado')),
-        h('span', { class: `dot${p.connected ? ' on' : ''}`, title: p.connected ? 'Conectado' : 'Desconectado' }),
-        h(
-          'button.kick-btn',
-          { type: 'button', title: `Remover ${p.name} da sala`, 'aria-label': `Remover ${p.name} da sala`, onclick: () => kick(p) },
-          icon('ban'),
-          'Remover'
-        )
-      )
+    'li',
+    { dataset: { key: p.id } },
+    avatar(p.name),
+    h('span.name', null, p.name, p.connected ? null : h('span.muted.small', null, ' · desconectado')),
+    h('span', { class: `dot${p.connected ? ' on' : ''}`, title: p.connected ? 'Conectado' : 'Desconectado' }),
+    h(
+      'button.kick-btn',
+      { type: 'button', title: `Remover ${p.name} da sala`, 'aria-label': `Remover ${p.name} da sala`, onclick: () => kick(p) },
+      icon('ban'),
+      'Remover'
     )
   );
+}
+
+function emptyPlayers() {
+  return h('div.empty.wait-card', null, mascot('mascot', 'esperando', { halo: true }), h('p', { style: { margin: 0 } }, 'Ninguém entrou ainda. Mostre o QR code!'));
+}
+
+/** Lista de jogadores com o botão de remover (janela "Jogadores" durante o jogo). */
+function playersList(players) {
+  if (!players.length) return emptyPlayers();
+  return h('ul.players', null, players.map(playerItem));
 }
 
 let playersModalBody = null;
@@ -418,11 +429,41 @@ function openPlayersModal() {
   });
 }
 
+// Lista do lobby: elementos persistentes (animateList compara com a última pintura do mesmo `ul`).
+const playersCount = h('span.count');
+const playersEmpty = emptyPlayers();
+let playersUl = h('ul.players');
+fill(playersPanel, h('h2', null, icon('users'), 'Jogadores ', playersCount), playersUl);
+/** Último número de jogadores pintado (`null` = primeira pintura: nada anima). */
+let lastPlayerCount = null;
+
+/** Volta ao lobby: a lista recomeça a linha de base (o lobby inteiro já entra com `volta-lobby`). */
+function resetPlayersBaseline() {
+  const fresh = h('ul.players');
+  playersUl.replaceWith(fresh);
+  playersUl = fresh;
+}
+
 function renderPlayers() {
   const players = lobby.players;
-  fill(playerCount, icon('users'), `${players.filter((p) => p.connected).length}/${players.length}`);
-  playerCount.setAttribute('aria-label', `Jogadores: ${players.length}. Toque para ver ou remover.`);
-  fill(playersPanel, h('h2', null, icon('users'), 'Jogadores ', h('span.count', null, String(players.length))), playersList(players));
+  const n = players.length;
+  fill(playerCount, icon('users'), `${players.filter((p) => p.connected).length}/${n}`);
+  playerCount.setAttribute('aria-label', `Jogadores: ${n}. Toque para ver ou remover.`);
+  playersCount.textContent = String(n);
+  const rebuild = () => {
+    // Sem jogadores: a espera com o mascote (fora do DOM quando há jogadores, para o laço não existir).
+    // Aqui dentro, e não antes: o último a sair é medido com a lista ainda visível (lobby-sai).
+    if (n === 0 && !playersEmpty.isConnected) playersUl.before(playersEmpty);
+    else if (n > 0) playersEmpty.remove();
+    playersUl.hidden = n === 0;
+    fill(playersUl, players.map(playerItem));
+  };
+  animateList(playersUl, (li) => li.dataset.key, rebuild, { moment: 'lobby-entra', leaveMoment: 'lobby-sai' });
+  // Contador: um `destacar` por mudança do número (nunca na primeira pintura).
+  if (lastPlayerCount !== null && lastPlayerCount !== n) {
+    for (const el of [playersCount, playerCount]) if (el.isConnected) destacar(el, { moment: 'lobby-contador' });
+  }
+  lastPlayerCount = n;
   if (playersModalBody) fill(playersModalBody, playersList(players));
 }
 
@@ -513,17 +554,25 @@ function onMessage(msg) {
     renderPlayers();
     if (msg.game) {
       if (gameActive !== msg.game.id) {
+        // Primeira pintura (abrir/recarregar o painel com jogo em andamento): sem movimento.
+        const animate = painted;
         gameActive = msg.game.id;
         gameTitle.textContent = msg.game.name;
-        showContent(gameView, { game: true });
+        showContent(gameView, { game: true, moment: animate ? 'ida-jogo' : null });
       }
       slot.set(msg.game);
     } else {
       if (gameActive !== null || !app.contains(lobbyView)) {
+        const back = gameActive !== null && painted;
         gameActive = null;
         slot.set(null);
+        if (back) {
+          // Lista nova (sem reanimar quem entrou durante o jogo), já pintada com o estado atual.
+          resetPlayersBaseline();
+          renderPlayers();
+        }
         renderCatalog();
-        showContent(lobbyView);
+        showContent(lobbyView, { moment: back ? 'volta-lobby' : null });
       }
       if (autoSetupPending) {
         autoSetupPending = false;
@@ -532,6 +581,9 @@ function onMessage(msg) {
       }
     }
     if (msg.game) autoSetupPending = false;
+    painted = true;
+    // Primeiro `state` depois de (re)conectar já pintado: o movimento volta no próximo quadro.
+    firstPaintDone('status');
   } else if (msg.type === 'event') {
     slot.event(msg.gameId, msg.event);
   } else if (msg.type === 'toast') {
@@ -668,7 +720,8 @@ function setupNativeChrome() {
 
   // Botão voltar do Android: fecha um diálogo aberto ou pergunta se deve fechar a sala.
   const backHandle = listen(getAppPlugin(), 'backButton', () => {
-    const overlay = document.querySelector('.modal-overlay');
+    // Fantasmas de janelas fechando (.motion-ghost, 008) não contam como diálogo aberto.
+    const overlay = document.querySelector('.modal-overlay:not(.motion-ghost)');
     if (overlay) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       return;

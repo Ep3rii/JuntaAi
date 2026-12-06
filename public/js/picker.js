@@ -9,11 +9,14 @@
 //   const field = pickerField('Padrão', select, choices);             // rótulo + seletor + dica
 import { h } from './ui.js';
 import { icon } from './icons.js';
+import { entrar, cancelMotion, motionEnabled } from './motion.js';
+import { TOKENS } from './motion-core.js';
 
 const pickers = new WeakMap();
 const nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
 const nativeIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
-const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Fechar a lista: `motion-picker-*` do app.css em 1,5 × --dur-fast (180 ms). */
+const CLOSE_MS = TOKENS.dur.fast * 1.5;
 let seq = 0;
 
 /** Seletor já aprimorado de um <select> (ou undefined). */
@@ -244,6 +247,8 @@ export function enhanceSelect(select, opts = {}) {
     renderRows();
     window.addEventListener('keydown', onKey, true);
     document.body.append(overlay);
+    // Fundo esmaece (mesma entrada das janelas de ui.js); a folha sobe pelo CSS (motion-picker-up).
+    entrar(overlay, { from: 'fade' });
     trigger.setAttribute('aria-expanded', 'true');
     const start = sheet.rows.find((r) => r.getAttribute('aria-selected') === 'true') || enabledRows()[0];
     if (start) {
@@ -264,10 +269,12 @@ export function enhanceSelect(select, opts = {}) {
       overlay.remove();
       sheet = null;
     };
-    if (reducedMotion()) done();
+    cancelMotion(overlay); // a entrada (se ainda corre) termina antes da saída do CSS
+    // Sem movimento (aparelho, opção do app, página oculta): fecha na hora.
+    if (!motionEnabled()) done();
     else {
       overlay.classList.add('closing');
-      setTimeout(done, 180);
+      setTimeout(done, CLOSE_MS);
     }
     if (returnFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
   }

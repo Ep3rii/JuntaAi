@@ -15,7 +15,7 @@ A API está em [motion-api.md](./motion-api.md).
 --ease-move: cubic-bezier(0.4, 0, 0.2, 1);      --ease-bounce: cubic-bezier(0.3, 1.45, 0.5, 1);
 --ease-fall: cubic-bezier(0.55, 0, 1, 0.45);   --ease-linear: linear;
 --motion-glow: var(--highlight);  --motion-ring: var(--accent);
---confetti-1: var(--sun);  --confetti-2: var(--orange);  --confetti-3: var(--cream);  --confetti-4: var(--ok);
+/* --confetti-1..4: já declarados por tema nos blocos da 007; não redeclarar aqui */
 ```
 
 Valores idênticos a `TOKENS` de `motion-core.js` (teste). A 007 pode redefinir as cores-base por
@@ -25,18 +25,19 @@ tema; os nomes acima não mudam.
 
 | Atributo | Valores | Quem escreve | Efeito |
 | --- | --- | --- | --- |
-| `html[data-motion]` | `full` \| `reduce` | `prefs-boot.js` (antes do 1º quadro) e `setReduceMotion()` | `reduce`: mesmo bloco do `prefers-reduced-motion: reduce` (durações 0,001 ms, 1 iteração); laços só existem com `full` **e** `no-preference`. |
+| `html[data-motion]` | `full` \| `reduce` | `theme-boot.js` (antes do 1º quadro) e `setReduceMotion()` | `reduce`: mesmo bloco do `prefers-reduced-motion: reduce` (durações 0,001 ms, 1 iteração); laços só existem com `full` **e** `no-preference`. |
 | `html[data-visible]` | `true` \| `false` | `motion.js` (`visibilitychange`) | `false`: `animation-play-state: paused` nos laços. |
 
-`prefs-boot.js` é um script **clássico** (sem `type="module"`), incluído no `<head>` de
-`index.html`, `host.html` e `play.html`, antes de `app.css`; nunca lança (armazenamento ou
-`matchMedia` ausentes → `full` se o aparelho não pedir redução). A 007 pode estender o mesmo arquivo
-para aplicar o tema.
+`theme-boot.js` (da 007, com um bloco de movimento; não existe `prefs-boot.js`) é um script **clássico**
+(sem `type="module"`), incluído no `<head>` de `index.html`, `host.html` e `play.html`, antes de
+`app.css`; nunca lança (armazenamento ou `matchMedia` ausentes → `full` se o aparelho não pedir
+redução).
 
 ## Regras de CSS (verificadas por `tests/motion-css.test.js`)
 
 - `transition`/`animation` só sobre `transform` e `opacity` (inclui `@keyframes`: só essas
   propriedades). Sem transição de cor, fundo, borda, sombra ou filtro.
+- Curvas só por token (`var(--ease-*)`).
 - Durações e atrasos por token (`var(--dur-*)` ou `calc()` de um token, ex.: ondas do radar com
   `calc(var(--dur-…) / 3)`); literal só `0.001ms` no bloco reduzido.
 - `infinite` só em: `.radar` (ondas), `.mascot.pose-procurando`, `.mascot.pose-esperando`,
@@ -50,9 +51,15 @@ para aplicar o tema.
 - Anel/brilho de `destacar`: `::after` com `opacity: 0`, `pointer-events: none` e cor
   `--motion-ring`/`--motion-glow`, declarado só em `.match-table`, `.match-turn`, `.velha-cell`,
   `.count`, `#status`, `.winner-banner` e `.winners`; nos demais alvos, `destacar` faz só a escala.
-- `.central { overflow-x: hidden; overflow-x: clip; }` durante e fora das transições.
+- `.central-page main { overflow-x: hidden; overflow-x: clip; }` durante e fora das transições. É no
+  `main`, e não em `.central`: a seta de voltar passa 10 px da borda de `.central`, e o corte ali
+  tiraria o toque dessa faixa.
 - `.motion-layer { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 90; }`
-  (abaixo dos avisos, 100; acima do conteúdo); filhos com `aria-hidden="true"` e `inert`.
+  (abaixo dos avisos, 100; acima do conteúdo); filhos com `aria-hidden="true"` e `inert`. Quem procura
+  uma janela aberta usa `.modal-overlay:not(.motion-ghost)`.
+- `.motion-celebrate` é filho direto de `body` (z-index 90), fora da `.motion-layer`: precisa receber o
+  toque que fecha e ter `role="alert"`. No modo compacto (paisagem baixa) vira um cartão no canto
+  superior esquerdo, sem escurecer o fundo.
 - Sem rolagem horizontal em 320 px e paisagem baixa durante qualquer movimento (FR-029).
 
 ## Folha "Aparência" (compartilhada com a 007)
@@ -75,7 +82,11 @@ para aplicar o tema.
 
 | Chave | Valor | Escrita |
 | --- | --- | --- |
-| `juntaai.reduceMotion` | `"1"` (ligada) ou ausente | interruptor da folha Aparência |
+| `juntaai.reduceMotion` | `"1"` (ligada) ou ausente | interruptor da folha Aparência; `theme-boot.js` com `#motion=reduce` |
+
+Entrar numa sala pela central leva a opção ligada em `#motion=reduce` (`playerUrl`; o fragmento não vai
+para a rede): `theme-boot.js` grava a chave antes do 1º quadro e `play.html` limpa a URL. Desligada não
+viaja: entrar de novo não apaga a escolha feita dentro da sala.
 
 ## Ganchos para os testes
 
@@ -102,6 +113,11 @@ para aplicar o tema.
 | `central-fase-entrar` | `#salas[data-phase]` muda | bloco da fase nova (`.radar`, `.join-help`, `.rooms-list`) | `entrar(fade)` 200 (+ `sair(fade)` 120 do bloco anterior) | 300 | bloco certo; `#scan-qr` troca de classe na hora |
 | `central-radar` | fase `searching` | `.radar` e mascote `pose-procurando` | `aguardar` (laço) | — | radar parado + texto de status |
 
+As partes da etapa (`.screen-head` e os filhos de `.screen-body`) é que deslizam, não a `section`
+inteira: um `transform` nela tiraria a barra fixa do lugar. Partes fixas (barra de Criar) entram só com
+`fade` e não aparecem no fantasma da etapa que sai. `central-selecionar-jogo` usa quadros próprios no cartão (`scale(1.05)`; no desmarcado,
+`scale(0.97)`), porque os da biblioteca, feitos para casas pequenas, cobririam os vizinhos.
+
 ### Lobby, avisos e status (US4)
 
 | Id | Gatilho | Alvo | Movimento | Máx. | Reduzido |
@@ -111,9 +127,19 @@ para aplicar o tema.
 | `lobby-contador` | número de jogadores muda | `.count`, contador do host | `destacar` | 300 | número novo |
 | `aviso` | `toast()` | `.toast` | `entrar(below)` 200 / `sair(below)` 160 | 300 | aviso aparece e some |
 | `status-conexao` | `setStatus()` muda o estado | `#status` | `destacar` | 300 | cor/rótulo do estado |
-| `ida-jogo` | `state` passa a ter `game` | conteúdo do jogo (`#app > *`) | `entrar(below)` 280 | 300 | tela do jogo |
+| `ida-jogo` | `state` passa a ter `game` | conteúdo do jogo (`#app > *`) | `entrar(fade)` 280 | 300 | tela do jogo |
 | `volta-lobby` | `state` sem `game` (fim ou encerrado pelo host) | lobby | `entrar(below)` 280, sem celebração | 300 | lobby |
 | `lobby-esperando` | lobby sem jogo / host sem jogadores | `.mascot.pose-esperando` | `aguardar` (laço) | — | mascote parado + texto "Aguardando…" |
+
+O contêiner do jogo nunca leva `transform` (`ida-jogo` é só `fade`): jogos podem ter barras fixas, como
+a do BINGO!, que sairiam do lugar.
+
+Sem replay: ao (re)conectar, `awaitFirstPaint(chave)` suspende o movimento e `firstPaintDone(chave)`
+(`ui.js`) o libera no quadro seguinte ao primeiro `state` pintado por **todas** as conexões da página
+(o painel do host tem duas: `status` e `host-player`), com teto de 3 s; com a
+página oculta, libera na hora, para não cortar depois os 800 ms da volta. "Jogar também" não tem entrada
+própria: fica dentro do conteúdo do painel, que já entra. `modal()` também usa `entrar`/`sair`, sem
+momento.
 
 ### Bingo (US2)
 
@@ -124,15 +150,18 @@ para aplicar o tema.
 | `bingo-marcar` | tocar casa desmarcada | `.cell.marked` | `selecionar` 160 | 200 | casa marcada |
 | `bingo-desmarcar` | tocar casa marcada | `.cell` | `selecionar(off)` 120 | 200 | casa desmarcada |
 | `bingo-pronto` | cartela completa com marcação automática | `.bingo-btn.ready` | `pulsar` (laço) | — | botão com estado "pronto" (borda/rótulo) |
-| `bingo-vitoria` | evento `winner` do próprio jogador (só no aparelho do vencedor) | sobreposição `.motion-celebrate` (substitui `.bingo-celebrate`/`.confetti`) | `comemorar` | 3000 | faixa estática + mascote `comemorando` |
-| `bingo-anuncio` | evento `winner` de outro jogador (jogador) ou de qualquer jogador (host) | `.winner-banner` (jogador) / `section.panel.winners` (host) | `entrar(below)` 200 + `destacar` | 300 | faixa/painel do vencedor |
+| `bingo-vitoria` | evento `winner` do próprio jogador (só no aparelho do vencedor, inclusive o do host em "Jogar também") | sobreposição `.motion-celebrate` (substitui `.bingo-celebrate`/`.confetti`) | `comemorar` | 3000 | faixa estática + mascote `comemorando` |
+| `bingo-anuncio` | evento `winner` de outro jogador (jogador) ou de qualquer jogador (host) | `.winner-banner` (jogador) / `section.panel.winners` (host) | `entrar(below)` 200 no conteúdo + `destacar` na faixa/painel, ao mesmo tempo | 300 | faixa/painel do vencedor |
 | `bingo-recusa` | `send('claim')` recusado | `.bingo-btn` | `recusar` 300 | 300 | aviso de erro |
+
+Leitor de tela: o vencedor ouve o `role="alert"` da celebração; host e demais jogadores, a região
+`.bingo-live` (`role="status"`, no `body`), preenchida uma vez no evento `winner`.
 
 ### Partidas por turnos e Jogo da Velha (US2)
 
 | Id | Gatilho | Alvo | Movimento | Máx. | Reduzido |
 | --- | --- | --- | --- | --- | --- |
-| `turno-inicio` | mesa nova num cartão (não na 1ª pintura da página) | `.match-board`; assento da vez | `entrar(fade)` 280 + `destacar` | 300 | tabuleiro e "Vez de…" |
+| `turno-inicio` | partida nova num cartão (não na 1ª pintura da página, nem ao assistir a uma já em andamento, FR-008) | `.match-board`; assento da vez | `entrar(fade)` 280 + `destacar` | 300 | tabuleiro e "Vez de…" |
 | `turno-jogada` | casa passa de vazia a ocupada (inclui computador, espectador e host) | `.velha-cell` nova | `entrar(pop)` 220 | 250 | marca na casa |
 | `turno-linha-vencedora` | `winLine` aparece | `.velha-cell.win` | `destacar` × 3 (0/120/240, 240 cada) | 600 | casas com `win` |
 | `turno-empate` | `outcome.reason = 'draw'` | `.velha-board.is-draw` | `entrar(dim)` 280 (opacidade 1 → 0,6 natural do `.is-draw`) | 300 | tabuleiro esmaecido |

@@ -177,6 +177,97 @@ cores próprias, mas o `style.css` e o `client.js` não.
 O E2E (`node tests/e2e/layout.mjs --only tema`) mede o contraste na tela nos dois temas; acrescente lá
 as telas do jogo novo.
 
+### Movimento (feature 008)
+
+**Opcional e retrocompatível**: um jogo sem animações continua válido. Quem anima usa só a biblioteca
+da marca, nunca animações próprias. Contratos completos:
+[`specs/008-animacoes/contracts/motion-api.md`](../../008-animacoes/contracts/motion-api.md) (API,
+tabela de movimentos nomeados) e
+[`specs/008-animacoes/contracts/motion-ui.md`](../../008-animacoes/contracts/motion-ui.md) (tokens,
+regras de CSS, catálogo de momentos).
+
+```js
+import { entrar, sair, selecionar, destacar, recusar, deslocar, cair, virar, capturar,
+  rolarDado, revelar, contarTempo, comemorar, animateList, cancelMotion } from '/js/motion.js';
+
+update(view) {
+  const prev = last;                  // última visão pintada por este componente (closure do mount)
+  paint(view);                        // 1) estado final no DOM (texto, classes, disabled, aria-*)
+  if (prev && sameTable(prev, view)) {
+    const cell = board.querySelector(`[data-i="${view.lastMove}"]`);
+    if (cell) entrar(cell, { from: 'pop' }); // 2) só o que mudou, sem esperar o fim
+  }
+  last = view;
+},
+unmount() { cancelMotion(root); },    // nada fica rodando depois de desmontar
+```
+
+`motion.js` também pode ser importado no Node (testes do jogo): lá o movimento fica desligado e
+toda chamada resolve na hora. Com o movimento desligado (ajuste do aparelho, "Reduzir animações" na
+folha Aparência, página oculta) a biblioteca não cria nada e o estado final já está visível; o jogo
+não precisa testar isso por conta própria.
+
+Regras para quem usa:
+
+1. **Estado final primeiro**: aplique no DOM o estado da visão recebida e só depois chame o
+   movimento. Nunca espere uma animação (`finished`) para aplicar estado, enviar jogada ou habilitar
+   um botão.
+2. **Diferença de visão**: anime só o que mudou em relação à última visão pintada pelo próprio
+   componente; a primeira pintura, a troca de mesa e a troca de jogo não animam. Um movimento novo no
+   mesmo elemento cancela o anterior (estado final); nada é enfileirado.
+3. **Só movimentos nomeados** da tabela de `motion-api.md` (`entrar`, `sair`, `selecionar`,
+   `destacar`, `recusar`, `deslocar`, `cair`, `virar`, `capturar`, `rolar-dado`, `revelar`,
+   `contar-tempo`, `comemorar`; `pressionar`, `aguardar` e `pulsar` são só CSS). Durações vêm da
+   biblioteca e respeitam os tetos (`LIMITS`: interface 300 ms, listas 400, jogo 600, celebração 3000).
+4. **Informação oculta**: só anime o que a visão daquele assento já mostra. `revelar` só quando a
+   visão passa a ter o conteúdo; para os outros, anime só o que é público (peça de costas,
+   quantidade). Nunca ponha no DOM, nem num fantasma, algo que a visão daquele assento não tem.
+5. **Cores por token**: nenhuma cor em keyframes nem em estilo inline; brilhos, anéis e confete usam
+   `--motion-glow`, `--motion-ring` e `--confetti-1..4` (ver "Cores e tema" acima).
+6. **Nunca animar tamanho**: só `transform` e `opacity`; nada de largura, altura, margem,
+   `top`/`left` ou fonte. Casas pequenas (tabuleiros 8×8, Sudoku, Batalha Naval) mantêm tamanho e
+   área de toque durante o movimento.
+
+No `style.css` do jogo valem as regras de CSS de `motion-ui.md`, conferidas por
+`tests/motion-css.test.js`: `transition`/`animation`/`@keyframes` só sobre `transform` e `opacity`;
+durações e atrasos por token (`var(--dur-*)` ou `calc()` de um token), curvas `var(--ease-*)`;
+keyframes com prefixo `motion-`; `infinite` só nos laços permitidos, dentro de
+`@media (prefers-reduced-motion: no-preference)` e `:root[data-motion="full"]`. Sobreposições de tela inteira (celebração) vão para
+`document.body` (a `comemorar()` já faz isso; em paisagem baixa use `area: 'compact'`).
+
+**Movimento novo (FR-031)**: um jogo só cria movimento novo se nenhum nomeado servir. Nesse caso, na
+mesma mudança e antes de usá-lo:
+
+1. Acrescente o id em `MOTIONS` de `public/js/motion-core.js` com `category` (chave de `LIMITS`),
+   `duration` (ms ou função das opções), `easing` (nome de curva de `TOKENS.ease`),
+   `props: ['transform', 'opacity']` (ou só um deles), `keyframes(o)` (só `transform`, `opacity`,
+   `offset` e `easing`; último quadro natural, ou invisível se for fantasma), `variants` (todas as
+   opções que o contrato aceita), `ghost` e `reduced: 'final'`.
+2. Atualize `tests/motion-core.test.js` (lista `IDS` e, se tiver fantasma, `GHOSTS`); os testes já
+   percorrem as variantes e conferem teto, curva, propriedades e último quadro.
+3. Se precisar de função própria em `public/js/motion.js`, monte-a sobre `play(el, id, opts)`; senão
+   chame `play()` direto.
+4. Acrescente a linha na tabela "Movimentos nomeados" de `motion-api.md` e as amostras na suíte
+   `movimento` do E2E (`node tests/e2e/layout.mjs --only movimento`), com movimento ligado e reduzido.
+5. Momento novo no catálogo (`MOMENTS`) também entra na tabela de `motion-ui.md` › "Catálogo de
+   momentos animados", que `tests/motion-core.test.js` compara com o código.
+
+Uso esperado pelos próximos jogos (mesma tabela de `motion-api.md`):
+
+| Spec | Movimentos |
+| --- | --- |
+| 009 Quatro em Linha | `cair`, linha vencedora com `destacar` em sequência |
+| 010 Reversi | `entrar(pop)` na peça jogada, `virar` nas capturadas |
+| 011 Forca | `revelar` letras, `recusar` no erro, `entrar` nas partes do desenho |
+| 012 Quiz | `contar-tempo`, `selecionar` resposta, `revelar` correta, `destacar` placar |
+| 013 Damas | `deslocar`, `capturar`, `destacar` promoção |
+| 014 Batalha Naval | `entrar(pop)` no tiro conforme o resultado do host, `destacar` afundado; posicionamento oculto para os outros |
+| 015 Resta Um | `deslocar`, `capturar` |
+| 016 Sudoku | `selecionar`, `recusar` no conflito, `destacar` bloco completo |
+| 017 Dominó | `deslocar` peça para a mesa, compra de costas para os outros (`entrar`), `revelar` só para o dono |
+| 018 Ludo | `rolar-dado`, `deslocar` casa a casa (sequência ≤ 600 ms), `capturar` |
+| 019 Xadrez | `deslocar`, `capturar`, `contar-tempo` (com relógio), `destacar` xeque |
+
 ### Layout em paisagem e no "Jogar também" (feature 005)
 
 Contrato completo: [`specs/005-navegacao-etapas/contracts/layout.md`](../../005-navegacao-etapas/contracts/layout.md).

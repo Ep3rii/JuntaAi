@@ -2,7 +2,8 @@
 // O painel do host entra na própria sala como mais um jogador (mesmo transporte do painel: rede no
 // navegador, em processo no app). O servidor trata esse jogador como qualquer outro: valida as
 // jogadas normalmente (no Bingo, confere o BINGO; nos jogos de turnos, ele senta numa mesa).
-import { h, fill, toast, vibrate } from './ui.js';
+import { h, fill, toast, vibrate, awaitFirstPaint, firstPaintDone } from './ui.js';
+import { cancelMotion } from './motion.js';
 import { mascot } from './icons.js';
 import { post, connect } from './net.js';
 import { createGameSlot } from './games.js';
@@ -24,6 +25,9 @@ export function createHostPlayer({ root, onChange, persist = true }) {
   let lobby = null;
   let conn = null;
   let hasGame = false;
+  /** A conexão caiu desde o último `online` (a volta suspende o movimento até pintar). */
+  let wasOffline = true;
+  const PAINT_KEY = 'host-player';
 
   const waiting = h('div.panel.host-play-wait', null);
   const slotEl = h('div');
@@ -41,7 +45,8 @@ export function createHostPlayer({ root, onChange, persist = true }) {
     vibrate,
     speak: () => {},
     gameId,
-    // Tela do jogador embutida no painel do host: o painel já faz as comemorações e a narração.
+    // Tela do jogador embutida no painel do host: o painel já faz a narração e os anúncios. A vitória
+    // do próprio host comemora por aqui, como em qualquer aparelho de vencedor.
     embedded: true,
   }));
 
@@ -56,13 +61,22 @@ export function createHostPlayer({ root, onChange, persist = true }) {
     );
   }
 
+  /** Fecha o que o jogo deixou animando (movimento e celebração) antes de desmontá-lo. */
+  function leaveGameUi() {
+    cancelMotion(slotEl);
+    for (const c of document.querySelectorAll('body > .motion-celebrate')) c.click(); // o toque só fecha
+  }
+
   function stop(message) {
     clearTimeout(retryTimer);
     if (conn) conn.close();
     conn = null;
     pid = null;
     me = null;
+    if (hasGame) leaveGameUi();
     hasGame = false;
+    wasOffline = true;
+    firstPaintDone(PAINT_KEY);
     sessionStorage.removeItem(PID_STORE);
     slot.set(null);
     renderWaiting();
@@ -72,13 +86,20 @@ export function createHostPlayer({ root, onChange, persist = true }) {
 
   function onMessage(msg) {
     switch (msg.type) {
-      case 'state':
+      case 'state': {
         me = msg.you;
         lobby = msg.lobby;
+        const had = hasGame;
         hasGame = Boolean(msg.game);
+        if (had && !hasGame) leaveGameUi();
         slot.set(msg.game || null);
         renderWaiting();
+        // Ida ao jogo e volta ao lobby: esta área fica dentro do conteúdo do painel, que já entra com
+        // `ida-jogo`/`volta-lobby` (host.js); animar aqui também somaria dois movimentos.
+        // Primeiro `state` depois de (re)conectar já pintado: o movimento volta no próximo quadro.
+        firstPaintDone(PAINT_KEY);
         break;
+      }
       case 'event':
         slot.event(msg.gameId, msg.event);
         break;
@@ -97,6 +118,11 @@ export function createHostPlayer({ root, onChange, persist = true }) {
   }
 
   function onStatus(state) {
+    // Conexão (re)aberta: sem movimento até pintar o estado completo (não repete o que passou).
+    if (state === 'online' && wasOffline) {
+      wasOffline = false;
+      awaitFirstPaint(PAINT_KEY);
+    } else if (state === 'offline') wasOffline = true;
     // Conexão caiu (ex.: aparelho suspenso): tenta de novo enquanto ainda estiver jogando.
     if (state === 'offline' && pid) {
       clearTimeout(retryTimer);

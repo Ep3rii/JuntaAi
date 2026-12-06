@@ -1,5 +1,6 @@
 // Aplicativo do jogador: entrada com apelido, lobby e jogo ativo.
-import { h, clear, fill, toast, setStatus, vibrate, avatar, confirmDialog } from './ui.js';
+import { h, clear, fill, toast, setStatus, firstPaintDone, vibrate, avatar, confirmDialog } from './ui.js';
+import { entrar, destacar, animateList, cancelMotion } from './motion.js';
 import { icon, mascot } from './icons.js';
 import { post, getInfo, connect } from './net.js';
 import { createGameSlot } from './games.js';
@@ -23,8 +24,9 @@ const params = new URLSearchParams(location.search);
 if (params.get('app') === '1') sessionStorage.setItem(APP_FLAG, '1');
 const appMode = sessionStorage.getItem(APP_FLAG) === '1';
 const prefillName = (params.get('name') || '').trim().slice(0, 20);
-// `theme` (007) também sai da barra de endereço; nada recarrega.
-if (params.has('app') || params.has('name') || params.has('theme')) history.replaceState(null, '', location.pathname);
+// `theme` (007) e `#motion=reduce` (008) também saem da barra de endereço; nada recarrega (e recarregar
+// não religa "Reduzir animações" depois de desligada na sala).
+if (params.has('app') || params.has('name') || params.has('theme') || location.hash === '#motion=reduce') history.replaceState(null, '', location.pathname);
 
 let pid = localStorage.getItem(PID);
 let me = null;
@@ -33,7 +35,6 @@ let conn = null;
 let gameActive = null;
 let isHostDevice = false;
 
-const lobbyView = h('div.stack');
 const gameSlotEl = h('div');
 const slot = createGameSlot(gameSlotEl, (gameId) => ({
   role: 'player',
@@ -54,8 +55,10 @@ const slot = createGameSlot(gameSlotEl, (gameId) => ({
 function showJoin(message) {
   if (conn) conn.close();
   conn = null;
+  leaveGameUi();
   slot.set(null);
   gameActive = null;
+  cancelMotion(app);
   topbar.hidden = true;
   const input = h('input', {
     name: 'name',
@@ -193,29 +196,48 @@ async function leaveRoom(notify = true) {
   else showJoin();
 }
 
+// ---------- lobby (elementos persistentes: o movimento compara com a última pintura) ----------
+
+const lobbyGreeting = h('h2', { style: { justifyContent: 'center' } });
+const lobbyWaitText = h('p.muted');
+const lobbyCount = h('span.count');
+let lobbyChips = h('div.chips');
+const lobbyView = h(
+  'div.stack',
+  null,
+  h('section.panel.wait-card', null, mascot('mascot', 'esperando', { halo: true }), lobbyGreeting, lobbyWaitText),
+  h('section.panel', null, h('h2', null, icon('users'), 'Na sala ', lobbyCount), lobbyChips)
+);
+/** Último número de jogadores pintado (`null` = primeira pintura: nada anima). */
+let lastCount = null;
+
+/** Nova linha de base do lobby (primeira pintura da sessão ou volta do jogo): nada anima na lista. */
+function resetLobbyBaseline() {
+  const fresh = h('div.chips');
+  lobbyChips.replaceWith(fresh);
+  lobbyChips = fresh;
+  lastCount = null;
+}
+
+function playerChip(p) {
+  return h(`span.chip${p.connected ? '' : '.off'}`, { dataset: { key: p.id } }, avatar(p.name), p.id === me.id ? `${p.name} (você)` : p.name);
+}
+
 function renderLobby() {
   const players = lobby.players;
-  fill(lobbyView, 
-    h(
-      'section.panel.wait-card',
-      null,
-      mascot('mascot', 'esperando', { halo: true }),
-      h('h2', { style: { justifyContent: 'center' } }, `Olá, ${me.name}!`),
-      h('p.muted', null, lobby.hostConnected ? 'Aguardando o host escolher um jogo…' : 'Aguardando o host se conectar…')
-    ),
-    h(
-      'section.panel',
-      null,
-      h('h2', null, icon('users'), 'Na sala ', h('span.count', null, String(players.length))),
-      h(
-        'div.chips',
-        null,
-        players.map((p) =>
-          h('span.chip', { style: { opacity: p.connected ? 1 : 0.5 } }, avatar(p.name), p.id === me.id ? `${p.name} (você)` : p.name)
-        )
-      )
-    )
-  );
+  lobbyGreeting.textContent = `Olá, ${me.name}!`;
+  lobbyWaitText.textContent = lobby.hostConnected ? 'Aguardando o host escolher um jogo…' : 'Aguardando o host se conectar…';
+  lobbyCount.textContent = String(players.length);
+  animateList(lobbyChips, (c) => c.dataset.key, () => fill(lobbyChips, players.map(playerChip)), { moment: 'lobby-entra', leaveMoment: 'lobby-sai' });
+  // Contador: um `destacar` por mudança do número (nunca na primeira pintura).
+  if (lastCount !== null && lastCount !== players.length) destacar(lobbyCount, { moment: 'lobby-contador' });
+  lastCount = players.length;
+}
+
+/** Fecha o que o jogo deixou animando (movimento e celebração) antes de desmontá-lo. */
+function leaveGameUi() {
+  cancelMotion(gameSlotEl);
+  for (const c of document.querySelectorAll('body > .motion-celebrate')) c.click(); // o toque só fecha
 }
 
 function onMessage(msg) {
@@ -224,21 +246,36 @@ function onMessage(msg) {
       me = msg.you;
       lobby = msg.lobby;
       meName.textContent = me.name;
+      // `gameActive === undefined`: primeira pintura da sessão (entrar, recarregar) — nada anima.
+      const first = gameActive === undefined;
       if (msg.game) {
         if (gameActive !== msg.game.id) {
+          if (gameActive) leaveGameUi();
           gameActive = msg.game.id;
+          cancelMotion(app);
           fill(app, gameSlotEl);
+          // Ida ao jogo: a mesma entrada para todos os jogos. Só opacidade: um `transform` aqui viraria
+          // a referência das barras fixas do jogo (BINGO!), que sairiam do rodapé durante a entrada.
+          if (!first) entrar(gameSlotEl, { from: 'fade', moment: 'ida-jogo' });
           vibrate(80);
         }
         slot.set(msg.game);
       } else {
         if (gameActive !== null) {
+          const back = !first;
+          if (gameActive) leaveGameUi();
           gameActive = null;
           slot.set(null);
+          cancelMotion(app);
+          resetLobbyBaseline();
+          renderLobby();
           fill(app, lobbyView);
-        }
-        renderLobby();
+          // Volta ao lobby (fim do jogo ou encerrado pelo host): entrada, sem celebração.
+          if (back) entrar(lobbyView, { from: 'below', moment: 'volta-lobby' });
+        } else renderLobby();
       }
+      // Primeiro `state` depois de (re)conectar já pintado: o movimento volta no próximo quadro.
+      firstPaintDone('status');
       break;
     }
     case 'event':

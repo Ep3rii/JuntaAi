@@ -1,7 +1,10 @@
 // Bingo — cliente (host e jogador). Contrato: specs/001-central-jogos-bingo/contracts/game-plugin.md
+// Movimento (008, specs/008-animacoes/contracts/motion-ui.md › Bingo): estado final primeiro e só
+// a diferença em relação à última pintura anima (a primeira pintura nunca anima, FR-008).
 import { h, clear, fill, modal, avatar } from '/js/ui.js';
-import { icon, mascot } from '/js/icons.js';
+import { icon, preloadMascot } from '/js/icons.js';
 import { enhanceSelect, pickerField } from '/js/picker.js';
+import { entrar, destacar, selecionar, recusar, comemorar, cancelMotion } from '/js/motion.js';
 
 const LETTERS = ['B', 'I', 'N', 'G', 'O'];
 const CENTER = 12;
@@ -42,39 +45,33 @@ function staticCard(numbers, cells) {
   );
 }
 
-function confetti() {
-  const box = h('div.confetti', { 'aria-hidden': 'true' });
-  for (let i = 0; i < 80; i++) {
-    box.append(
-      // cor pelos tokens --confetti-1 … --confetti-5 (classes .c0 … .c4 em style.css)
-      h(`i.c${i % 5}`, {
-        style: {
-          left: `${Math.random() * 100}%`,
-          animationDelay: `${Math.random() * 0.6}s`,
-          animationDuration: `${2 + Math.random() * 1.5}s`,
-          transform: `rotate(${Math.random() * 360}deg)`,
-        },
-      })
-    );
-  }
-  document.body.append(box);
-  setTimeout(() => box.remove(), 4000);
+/**
+ * Bola nova (bingo-sorteio) e a anterior entrando no histórico (bingo-historico). Só quando o
+ * `current` mudou depois da primeira pintura.
+ */
+function animateDraw(stage, recent) {
+  const b = stage.querySelector('.ball');
+  if (b && !b.classList.contains('empty')) entrar(b, { from: 'bounce', moment: 'bingo-sorteio' });
+  if (recent.firstElementChild) entrar(recent.firstElementChild, { from: 'left', moment: 'bingo-historico' });
 }
 
 /**
- * Comemoração em tela cheia. `withMascot`: mascote "comemorando" em pé sobre a caixa (vitória do
- * próprio jogador e anúncio do vencedor no host). Fica fora da caixa laranja, que o esconderia.
+ * Anúncio discreto do vencedor (bingo-anuncio): o conteúdo entra enquanto a faixa/painel destaca, uma
+ * vez (ao mesmo tempo, sem fila: ≤ 300 ms).
  */
-function celebrate(title, subtitle, withMascot = false) {
-  confetti();
-  const box = h('div.box', null, h('div.title', null, title), subtitle ? h('div.sub', null, subtitle) : null, h('div.muted.small', null, 'Toque para fechar'));
-  const el = h(
-    'div.bingo-celebrate',
-    { role: 'alert', onclick: () => el.remove() },
-    withMascot ? h('div.bingo-celebrate-stack', null, mascot('mascot', 'comemorando', { halo: true }), box) : box
-  );
+function announce(el) {
+  for (const child of el.children) entrar(child, { from: 'below', moment: 'bingo-anuncio' });
+  destacar(el, { moment: 'bingo-anuncio' });
+}
+
+/**
+ * Região viva invisível com o vencedor, para o leitor de tela (uma vez por vitória). Fica no body: o
+ * painel do host pode estar oculto atrás da aba "Minha jogada". Não pode ser a faixa nem o painel:
+ * eles são redesenhados e repetiriam o anúncio.
+ */
+function winnerLive() {
+  const el = h('div.sr-only.bingo-live', { role: 'status', 'aria-live': 'polite', style: { position: 'fixed', top: '0', left: '0' } });
   document.body.append(el);
-  setTimeout(() => el.remove(), 6000);
   return el;
 }
 
@@ -84,6 +81,7 @@ function patternField(sel, patterns) {
 }
 
 export function mount(root, api) {
+  preloadMascot('comemorando');
   return api.role === 'host' ? mountHost(root, api) : mountPlayer(root, api);
 }
 
@@ -93,7 +91,13 @@ export function mount(root, api) {
 
 function mountHost(root, api) {
   let view = null;
-  let lastCurrent;
+  /** Linha de base (data-model.md › LinhaDeBase): `painted` falso = primeira pintura, nada anima. */
+  let painted = false;
+  let lastCurrent = null;
+  let recentKey = null;
+  let winnersShown = 0;
+  let winnersKey = null;
+  const live = winnerLive();
 
   const stage = h('div.ball-stage', { 'aria-live': 'polite' });
   const recent = h('div.recent');
@@ -200,19 +204,25 @@ function mountHost(root, api) {
 
   function update(v) {
     view = v;
-    // Bola atual
-    if (v.current !== lastCurrent) {
+    // Bola atual e histórico: só redesenha o que mudou (uma pintura repetida não corta a animação).
+    const drew = painted && v.current !== lastCurrent;
+    if (!painted || v.current !== lastCurrent) {
       lastCurrent = v.current;
-      const b = ball(v.current, 'xl');
-      if (v.current) b.classList.add('pop');
-      fill(stage, b);
+      cancelMotion(stage);
+      fill(stage, ball(v.current, 'xl'));
     }
-    fill(recent, 
-      v.drawn
-        .slice(-6, -1)
-        .reverse()
-        .map((n) => ball(n, 'sm'))
-    );
+    const rk = v.drawn.slice(-6, -1).join(',');
+    if (rk !== recentKey) {
+      recentKey = rk;
+      cancelMotion(recent);
+      fill(recent,
+        v.drawn
+          .slice(-6, -1)
+          .reverse()
+          .map((n) => ball(n, 'sm'))
+      );
+    }
+    if (drew && v.current) animateDraw(stage, recent);
     counter.textContent = `${v.drawn.length} de ${v.total} números · Rodada ${v.round}`;
 
     const finished = v.phase === 'finished';
@@ -230,9 +240,12 @@ function mountHost(root, api) {
       cell.classList.toggle('last', n === v.current);
     }
 
-    // Vencedores
+    // Vencedores: no host, o BINGO! é um anúncio discreto no painel (bingo-anuncio), sem confete.
     winnersPanel.hidden = !v.winners.length;
-    if (v.winners.length) {
+    if (!v.winners.length) live.textContent = '';
+    // Só redesenha quando muda (uma pintura repetida não corta o anúncio).
+    const wk = JSON.stringify([v.round, v.winners]);
+    if (v.winners.length && wk !== winnersKey) {
       fill(winnersPanel, 
         h('h2', null, icon('trophy'), 'BINGO!'),
         v.winners.map((w) =>
@@ -241,6 +254,9 @@ function mountHost(root, api) {
         h('p.muted.small', null, 'Toque em "Nova rodada" para jogar de novo.')
       );
     }
+    winnersKey = wk;
+    if (painted && v.winners.length > winnersShown) announce(winnersPanel);
+    winnersShown = v.winners.length;
 
     // Ranking
     clear(playersList);
@@ -267,6 +283,7 @@ function mountHost(root, api) {
     }
 
     fill(logList, v.log.map((e) => h('li', null, h('time', null, new Date(e.at).toLocaleTimeString('pt-BR')), ' ', e.text)));
+    painted = true;
   }
 
   return {
@@ -276,14 +293,15 @@ function mountHost(root, api) {
         api.speak(`${ev.label.replace(' ', ', ')}`);
       } else if (ev.kind === 'winner') {
         api.speak(`Bingo! ${ev.name} venceu!`);
-        celebrate('BINGO!', `${ev.name} venceu! 🎉`, true);
+        live.textContent = `BINGO! ${ev.name} venceu!`;
       } else if (ev.kind === 'badClaim') {
         api.toast(`${ev.name} pediu BINGO, mas a cartela não está completa.`, 'error');
       }
     },
     unmount() {
       autoPicker.destroy();
-      document.querySelectorAll('.bingo-celebrate, .confetti').forEach((el) => el.remove());
+      live.remove();
+      cancelMotion(root);
     },
   };
 }
@@ -294,7 +312,20 @@ function mountHost(root, api) {
 
 function mountPlayer(root, api) {
   let view = null;
-  let lastCurrent;
+  /** Linha de base (data-model.md › LinhaDeBase): `painted` falso = primeira pintura, nada anima. */
+  let painted = false;
+  let lastCurrent = null;
+  let recentKey = null;
+  let bannerShown = false;
+  let bannerKey = null;
+  /** No painel do host (embutido), quem anuncia é o painel. */
+  const live = api.embedded ? null : winnerLive();
+  /** Celebração aberta (`comemorar`), fechada por rodada nova, sala encerrada ou `unmount`. */
+  let party = null;
+  const closeParty = () => {
+    if (party) party.close();
+    party = null;
+  };
   let cardsKey = '';
   let cardEls = []; // [{ cells: HTMLElement[], missing: HTMLElement }]
   let claimLock = false;
@@ -338,6 +369,7 @@ function mountPlayer(root, api) {
     } catch (err) {
       api.vibrate([80, 60, 80]);
       api.toast(err.message, 'error');
+      recusar(claimBtn, { moment: 'bingo-recusa' });
     } finally {
       setTimeout(() => {
         claimLock = false;
@@ -373,6 +405,8 @@ function mountPlayer(root, api) {
     const wasMarked = cell.classList.contains('marked');
     cell.classList.toggle('marked', !wasMarked); // otimista
     cell.setAttribute('aria-pressed', String(!wasMarked));
+    // Estado final primeiro (classe aplicada); depois o retorno do toque.
+    selecionar(cell, wasMarked ? { off: true, moment: 'bingo-desmarcar' } : { moment: 'bingo-marcar' });
     try {
       await api.send('mark', { card: ci, cell: i });
     } catch (err) {
@@ -385,22 +419,28 @@ function mountPlayer(root, api) {
 
   function update(v) {
     view = v;
-    if (v.current !== lastCurrent) {
+    const drew = painted && v.current !== lastCurrent;
+    if (!painted || v.current !== lastCurrent) {
       lastCurrent = v.current;
-      const b = ball(v.current, 'lg');
-      if (v.current) b.classList.add('pop');
-      fill(stage, b);
+      cancelMotion(stage);
+      fill(stage, ball(v.current, 'lg'));
     }
     fill(info, 
       h('div', null, h('strong', null, v.patternLabel)),
       h('div.muted.small', null, `${v.drawn.length}/${v.total} sorteados · Rodada ${v.round}`)
     );
-    fill(recent, 
-      v.drawn
-        .slice(-6, -1)
-        .reverse()
-        .map((n) => ball(n, 'xs'))
-    );
+    const rk = v.drawn.slice(-6, -1).join(',');
+    if (rk !== recentKey) {
+      recentKey = rk;
+      cancelMotion(recent);
+      fill(recent,
+        v.drawn
+          .slice(-6, -1)
+          .reverse()
+          .map((n) => ball(n, 'xs'))
+      );
+    }
+    if (drew && v.current) animateDraw(stage, recent);
 
     const key = `${v.round}|${v.cards.map((c) => c.numbers.join(',')).join('|')}`;
     if (key !== cardsKey) {
@@ -439,16 +479,26 @@ function mountPlayer(root, api) {
 
     const finished = v.phase === 'finished';
     banner.hidden = !finished;
-    if (finished) {
-      const iWon = v.winners.some((w) => w.isYou);
+    const iWon = finished && v.winners.some((w) => w.isYou);
+    if (!finished && live) live.textContent = '';
+    const title = iWon ? '🏆 Você fez BINGO!' : `🏆 BINGO de ${v.winners.map((w) => w.name).join(', ')}`;
+    // Só redesenha quando muda (uma pintura repetida não corta o anúncio).
+    if (finished && bannerKey !== title) {
+      bannerKey = title;
       fill(banner, 
-        h('div.title', null, iWon ? '🏆 Você fez BINGO!' : `🏆 BINGO de ${v.winners.map((w) => w.name).join(', ')}`),
+        h('div.title', null, title),
         h('div.muted.small', null, 'Aguarde o host iniciar a próxima rodada.')
       );
     }
+    // Vitória de outro jogador: anúncio discreto na faixa (a celebração é só do vencedor).
+    if (painted && finished && !bannerShown && !iWon) announce(banner);
+    bannerShown = finished;
+    // Estado novo que contradiz a celebração (rodada nova): fecha.
+    if (!finished) closeParty();
     const ready = v.autoMark && v.cards.some((c) => c.missing === 0);
     claimBtn.disabled = claimLock || finished || !v.cards.length;
     claimBtn.classList.toggle('ready', ready && !finished);
+    painted = true;
   }
 
   return {
@@ -460,19 +510,20 @@ function mountPlayer(root, api) {
         const me = api.me;
         if (me && ev.playerId === me.id) {
           api.vibrate([100, 50, 100, 50, 300]);
-          // No painel do host a tela do host já comemora; aqui só um aviso.
-          if (api.embedded) api.toast('🏆 Você fez BINGO!', 'success');
-          else celebrate('BINGO!', 'Você venceu! 🎉', true);
-        } else if (!api.embedded) {
-          celebrate('BINGO!', `${ev.name} venceu!`);
-        }
+          // Também no "Jogar também": o painel do host só anuncia, e este é o aparelho do vencedor.
+          party = comemorar({ title: 'BINGO!', subtitle: 'Você venceu! 🎉', moment: 'bingo-vitoria' });
+        } else if (live) live.textContent = `BINGO! ${ev.name} venceu!`;
+        // Vitória de outro: o anúncio discreto vem da faixa do vencedor (update).
       } else if (ev.kind === 'round') {
+        closeParty();
         api.toast('Nova rodada! Suas cartelas foram renovadas.', 'success');
         api.vibrate(120);
       }
     },
     unmount() {
-      document.querySelectorAll('.bingo-celebrate, .confetti').forEach((el) => el.remove());
+      closeParty();
+      if (live) live.remove();
+      cancelMotion(root);
     },
   };
 }

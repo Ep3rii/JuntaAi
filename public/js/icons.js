@@ -72,6 +72,17 @@ export const MASCOT_POSES = {
   comemorando: 'mascote-comemorando.svg',
 };
 
+/** Artes já pedidas (a referência mantém a imagem na memória da página). */
+const preloaded = new Map();
+
+/** Baixa a arte de uma pose antes da hora: a celebração não abre só com o halo, esperando a rede. */
+export function preloadMascot(pose) {
+  if (typeof Image === 'undefined' || preloaded.has(pose) || !Object.prototype.hasOwnProperty.call(MASCOT_POSES, pose)) return;
+  const img = new Image();
+  img.src = `/icons/${MASCOT_POSES[pose]}`;
+  preloaded.set(pose, img);
+}
+
 /**
  * Mascote do JuntaAí (img decorativa) com a classe `pose-<pose>`.
  * Pose desconhecida ou ausente = 'padrao'.

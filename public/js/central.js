@@ -10,6 +10,8 @@ import { createCreateView } from './central-create.js';
 import { createJoinView } from './central-join.js';
 import { initTheme } from './theme.js';
 import { appearanceButton } from './appearance.js';
+import { entrar, sair, cancelMotion } from './motion.js';
+import { stepDirection } from './motion-core.js';
 
 // 007: tema da página (o theme-boot.js já decidiu antes da 1ª pintura; aqui ligam os ouvintes).
 initTheme();
@@ -245,21 +247,62 @@ let currentName = null;
 let backPending = false;
 let backTimer = null;
 
-/** Mostra a etapa `name` (sem mexer no histórico). */
-function show(name, state = null, { focus = false } = {}) {
+/**
+ * Partes da etapa que entram (008, central-avancar/central-voltar): o cabeçalho e cada bloco do
+ * corpo. A etapa inteira não leva `transform`: a barra fixa de Criar (`.create-bar`) passaria a se
+ * posicionar pela etapa durante a entrada; por isso os blocos fixos só aparecem por opacidade.
+ */
+function stepParts(section) {
+  const parts = [];
+  for (const child of section.children) {
+    if (child.classList.contains('screen-body')) parts.push(...child.children);
+    else parts.push(child);
+  }
+  return parts.filter((el) => !el.hidden && el.getClientRects().length);
+}
+
+/** Entrada da etapa nova (já no DOM) e saída da anterior em fantasma, no sentido da navegação. */
+function animateStep(prevEl, nextEl, dir) {
+  const forward = dir === 'forward';
+  const moment = forward ? 'central-avancar' : 'central-voltar';
+  if (prevEl) sair(prevEl, { to: forward ? 'left' : 'right', keep: true, moment });
+  return () => {
+    for (const part of stepParts(nextEl)) {
+      const fixed = getComputedStyle(part).position === 'fixed';
+      entrar(part, { from: fixed ? 'fade' : forward ? 'right' : 'left', moment });
+    }
+  };
+}
+
+/**
+ * Mostra a etapa `name` (sem mexer no histórico). `back`: veio do "voltar" (seta, gesto, histórico ou
+ * Android), sempre com sentido "voltar". A primeira etapa da página não anima (FR-008).
+ */
+function show(name, state = null, { focus = false, back = false } = {}) {
   if (name !== 'inicio' && !canProceed(savedName())) name = 'inicio';
-  if (currentName && currentName !== name) views[currentName].leave();
-  const changed = currentName !== name;
+  // Uma troca nova finaliza a anterior (sem fila, FR-007).
+  cancelMotion(root);
+  const from = currentName;
+  if (from && from !== name) views[from].leave();
+  const changed = from !== name;
   currentName = name;
   // Atributo na página (sem :has()): o CSS ajusta a barra fixa e os avisos de cada etapa.
   document.body.dataset.view = name;
   if (changed) {
+    const dir = !from ? 'none' : back ? 'back' : stepDirection(from, name);
+    const animate = dir !== 'none';
+    // Fantasma da etapa anterior antes de ela sair do DOM; a etapa nova entra já no estado final.
+    const enter = animate ? animateStep(screens[from].el, screens[name].el, dir) : null;
     fill(root, screens[name].el);
     window.scrollTo(0, 0);
-    views[name].enter(state);
+    views[name].enter(state, { animate });
+    if (enter) enter();
   }
   if (focus && screens[name].title) screens[name].title.focus({ preventScroll: true });
 }
+
+// Tocar na central durante uma transição a finaliza na hora: o toque vale no estado final (US1 AS3).
+root.addEventListener('pointerdown', () => cancelMotion(root), true);
 
 /** Início → Criar/Entrar: uma entrada acima do Início, nunca mais. */
 function go(name) {
@@ -283,14 +326,14 @@ function screenBack() {
   if (history.state && history.state.juntaaiView) historyBack();
   else {
     history.replaceState(null, '', location.pathname);
-    show('inicio');
+    show('inicio', null, { back: true });
   }
 }
 
 window.addEventListener('popstate', (e) => {
   backPending = false;
   clearTimeout(backTimer);
-  show(viewFromState(e.state, { hasName: canProceed(savedName()) }), e.state);
+  show(viewFromState(e.state, { hasName: canProceed(savedName()) }), e.state, { back: true });
 });
 
 // ---------- aviso ao voltar de uma sala (?aviso=closed|kicked|left) ----------
@@ -399,7 +442,7 @@ if (appPlugin) {
       const action = backAction({
         view: currentName,
         scannerOpen: scannerOpen(),
-        modalOpen: Boolean(document.querySelector('.modal-overlay')),
+        modalOpen: Boolean(document.querySelector('.modal-overlay:not(.motion-ghost)')),
       });
       if (action === 'closeScanner') closeScanner();
       else if (action === 'closeModal') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));

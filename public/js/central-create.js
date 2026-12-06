@@ -11,12 +11,20 @@ import { MAX_ROOM_NAME } from '../core/hub.js';
 import { initialGame, suggestedRoomName, finalRoomName, createTarget, playersText, gameColor, LAST_GAME_KEY } from './central-nav.js';
 import { createDiscovery } from './rooms-discovery.js';
 import { readSeenRooms } from './central-join.js';
+import { selecionar, stagger, cancelMotion } from './motion.js';
 
 /** Duração da busca curta de nomes anunciados (sem consultar as salas). */
 export const NAME_SEARCH_MS = 3000;
 
 /** Espera depois da última tecla antes de gravar o rascunho no histórico. */
 const DRAFT_DELAY_MS = 300;
+
+/**
+ * Quadros de `selecionar` no cartão de jogo: a escala padrão (1,25, pensada para casas pequenas)
+ * cobriria os vizinhos na grade (e a de `off`, 0,9, encolheria demais); no cartão, um toque leve. O selo aparece por opacidade (`badge`).
+ */
+const SELECT_CARD_FRAMES = [{ transform: 'scale(1.05)' }, { transform: 'none' }];
+const DESELECT_CARD_FRAMES = [{ transform: 'scale(0.97)' }, { transform: 'none' }];
 
 /** Até quantos jogos a grade usa cartões largos (uma coluna no celular em pé). */
 const FEW_GAMES = 4;
@@ -46,6 +54,8 @@ export function createCreateView(ctx) {
   const games = catalog();
   const byId = new Map(games.map((g) => [g.id, g]));
   const gameButtons = new Map();
+  /** Selo de selecionado de cada cartão (aparece junto da seleção, 008). */
+  const gameChecks = new Map();
   /** Texto escondido "selecionado" de cada cartão (entra no nome acessível). */
   const gameStates = new Map();
 
@@ -167,9 +177,16 @@ export function createCreateView(ctx) {
   }
 
   function select(id) {
+    const prev = selected;
     selected = id;
+    // Estado final primeiro (aria-pressed, rótulo, rascunho); o movimento só confirma a troca (008).
     render();
     saveDraft();
+    if (prev === id) return;
+    const btn = gameButtons.get(id);
+    // Escala leve no cartão (sem mudar o tamanho na grade) e o selo aparecendo junto.
+    selecionar(btn, { moment: 'central-selecionar-jogo', badge: gameChecks.get(id), keyframes: SELECT_CARD_FRAMES });
+    if (prev && gameButtons.has(prev)) selecionar(gameButtons.get(prev), { off: true, keyframes: DESELECT_CARD_FRAMES });
   }
 
   function confirm() {
@@ -195,6 +212,7 @@ export function createCreateView(ctx) {
       const short = g.shortDescription || full;
       const descId = `game-desc-${g.id}`;
       const state = h('span.sr-only');
+      const check = h('span.app-game-check', { 'aria-hidden': 'true' }, icon('check'));
       const btn = h(
         'button.app-game',
         {
@@ -206,7 +224,7 @@ export function createCreateView(ctx) {
           'aria-describedby': full && full !== short ? descId : null,
           onclick: () => select(g.id),
         },
-        h('span.app-game-check', { 'aria-hidden': 'true' }, icon('check')),
+        check,
         gameArt(g),
         h('span.app-game-name', null, g.name),
         state,
@@ -216,6 +234,7 @@ export function createCreateView(ctx) {
       );
       gameButtons.set(g.id, btn);
       gameStates.set(g.id, state);
+      gameChecks.set(g.id, check);
       return btn;
     })
   );
@@ -233,7 +252,8 @@ export function createCreateView(ctx) {
   return {
     el,
     title: 'Criar sala',
-    enter(state) {
+    /** `animate`: a etapa entrou por navegação (não na primeira pintura nem ao restaurar). */
+    enter(state, { animate = false } = {}) {
       active = true;
       const draft = (state && state.draft) || {};
       // Rascunho no histórico (voltar/girar) vence o jogo lembrado; sem rascunho, o último criado.
@@ -244,10 +264,13 @@ export function createCreateView(ctx) {
         refreshSuggestion();
         startNameSearch();
       }
+      // O rascunho restaurado já aparece selecionado, sem `selecionar` (linha de base da etapa).
       render();
+      if (animate) stagger([...grid.children], { moment: 'central-lista-jogos' });
     },
     leave() {
       if (draftTimer) saveDraft();
+      cancelMotion(el);
       active = false;
       stopNameSearch();
     },

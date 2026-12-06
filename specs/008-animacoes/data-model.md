@@ -42,7 +42,7 @@ Tabela completa (durações, quadros e variantes) em
 
 | Campo | Tipo | Regras |
 | --- | --- | --- |
-| `reduceMotion` | boolean | Chave `juntaai.reduceMotion` (`"1"` = ligada; ausente = desligada; outro valor = desligada). Padrão desligada. Gravada ao mudar o interruptor da folha Aparência; nunca vai para a rede (FR-012). No navegador do jogador vale por endereço da sala (origem), como o tema da 007. Armazenamento que lança → desligada, sem erro. |
+| `reduceMotion` | boolean | Chave `juntaai.reduceMotion` (`"1"` = ligada; ausente = desligada; outro valor = desligada). Padrão desligada. Gravada ao mudar o interruptor da folha Aparência; nunca vai para a rede (FR-012). No navegador do jogador vale por endereço da sala (origem), como o tema da 007; a opção ligada na central chega à sala em `#motion=reduce` (`playerUrl`, fragmento que não vai para a rede) e é gravada lá; desligada não viaja. Armazenamento que lança → desligada, sem erro. |
 
 ## EstadoDeMovimento (derivado, `resolveMotion`)
 

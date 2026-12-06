@@ -74,6 +74,18 @@ sala sem jogadores (host) e enquanto o jogador aguarda o jogo, e **comemorando**
 confirmado, anúncio do vencedor no host e "Você venceu!" na mesa do Jogo da Velha). Com
 "Remover animações" / "reduzir movimento" ligado no aparelho, as poses aparecem paradas.
 
+**Animações**: as etapas da central entram e saem no sentido do caminho (avançar vem da direita,
+voltar vem da esquerda), os botões afundam ao toque e as listas de jogos e de salas entram em
+sequência. No lobby, os nomes entram e saem suavemente e o contador destaca a mudança. Nos jogos: a
+bola sorteada salta, a casa marcada carimba, o BINGO! confirmado solta confete só para o vencedor (até
+3 s; um toque fecha), as marcas do Jogo da Velha surgem na casa e a linha vencedora acende em
+sequência. As animações são curtas e **nunca seguram um toque**: o estado novo já vale quando elas
+começam. Para desligá-las, ligue **Reduzir animações** em **Aparência** (vale só para aquele aparelho
+ou navegador e fica guardado): tudo troca na hora e continua visível. Ao contrário do tema, a opção
+não acompanha você na sala de **outro aparelho**: ligue-a também em **Aparência** dentro da sala. Se
+o Android já estiver com "Remover animações", o JuntaAí respeita em todas as salas e a opção aparece
+ligada e bloqueada.
+
 **Aparência (tema claro e escuro)**: o botão **Aparência** fica no topo do Início (ao lado do selo
 da rede local), no cabeçalho do painel do host e na tela do jogador. Ele abre uma janela com três
 opções: **Automático** (segue o modo claro/escuro do aparelho e muda junto com ele, mesmo com o app
@@ -135,6 +147,7 @@ Dica: ligue o **hotspot** do celular host e peça para os jogadores se conectare
 | Nada carrega no app (Android 17+) | Configurações › Apps › JuntaAí › Permissões › permita **Dispositivos próximos**. |
 | Celular não abre o endereço | Confirme a mesma rede. Algumas redes isolam aparelhos: use o hotspot do host. |
 | O app está claro (ou escuro) e eu queria o outro | Toque em **Aparência** e escolha **Claro** ou **Escuro**; em **Automático**, o app segue o modo do aparelho. |
+| Quero menos movimento na tela | Toque em **Aparência** e ligue **Reduzir animações**. Se ela estiver bloqueada, o próprio aparelho já pede menos movimento (Acessibilidade › Remover animações). |
 | Sala caiu com o app em segundo plano | Algumas marcas (ex.: Samsung) encerram apps para economizar bateria: em Configurações › Apps › JuntaAí › Bateria, escolha "Sem restrições". |
 
 ## Gerar o APK
@@ -212,6 +225,10 @@ Registre-o em `public/core/games/index.js` — ele aparece sozinho na central. C
 [protocolo de rede](specs/001-central-jogos-bingo/contracts/protocol.md) e
 [ponte nativa Android](specs/002-app-android/contracts/native-bridge.md).
 
+Para animar um jogo, use a biblioteca `public/js/motion.js` (entrar, deslocar, cair, virar, capturar,
+rolar dado, revelar, contar tempo, comemorar…), que já respeita "Reduzir animações" e os temas; não
+crie animações próprias. Contrato: [biblioteca de movimento](specs/008-animacoes/contracts/motion-api.md).
+
 O projeto usa [Spec Kit](https://github.com/github/spec-kit): para um novo jogo, rode
 `/speckit-specify` no Claude Code e siga `/speckit-plan` → `/speckit-tasks` → `/speckit-implement`.
 A constituição está em [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
@@ -225,10 +242,12 @@ npm test     # núcleo, API e servidor (node --test)
 # incluindo celular deitado, e a suíte `polimento` (radar, QR principal, jogo lembrado, poses
 # do mascote); capturas em tests/e2e/out/ (ignorada pelo git). As suítes rodam nos dois temas
 # (juntaai.theme = dark e light; --temas escolhe) e a suíte `tema` confere o tema claro/escuro
-# (1º quadro, troca ao vivo, contraste, mesmas caixas nos dois temas, QR, barras do Android)
+# (1º quadro, troca ao vivo, contraste, mesmas caixas nos dois temas, QR, barras do Android); a suíte
+# `movimento` confere as animações (catálogo, durações, sem repetir ao reconectar, reduzidas e quadros
+# por segundo com a CPU 4× mais lenta)
 npm i --no-save playwright-core        # uma vez; não grava no package.json
 npx playwright-core install chromium   # se faltar o navegador
-node tests/e2e/layout.mjs              # [--only central,app,host,tema] [--vp 360x740,740x360] [--temas light]
+node tests/e2e/layout.mjs              # [--only central,app,host,tema,movimento] [--vp 360x740,740x360] [--temas light]
 ```
 
 A CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) roda os testes e gera o APK de debug
@@ -251,7 +270,7 @@ tests/             testes automatizados
 specs/             especificações (Spec Kit): 001 central + Bingo, 002 app Android,
                    003 jogos clássicos (Jogo da Velha), 004 identidade visual,
                    005 navegação em etapas e layout, 006 polimento da central,
-                   007 tema claro e escuro
+                   007 tema claro e escuro, 008 animações
 ```
 
 ## Pendências e bugs

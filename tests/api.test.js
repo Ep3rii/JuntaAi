@@ -389,3 +389,15 @@ test('playerUrl leva o tema escolhido, inclusive o Automático (007)', () => {
   assert.equal(playerUrl(base, { name: 'Ana Maria', app: true }), `${base}?app=1&name=Ana+Maria`);
   assert.equal(playerUrl(base), base);
 });
+
+test('playerUrl leva "Reduzir animações" ligada no fragmento, que não vai para a rede (008)', () => {
+  const base = 'http://1.2.3.4:8080/';
+  const url = playerUrl(base, { name: 'Ana', app: true, theme: 'dark', reduceMotion: true });
+  assert.equal(url, `${base}?app=1&name=Ana&theme=dark#motion=reduce`);
+  assert.doesNotMatch(new URL(url).search, /motion/);
+  assert.equal(playerUrl('/', { reduceMotion: true }), '/#motion=reduce');
+  // Desligada não viaja: não apaga a escolha feita dentro da sala.
+  for (const reduceMotion of [false, undefined, null, '1', 1]) {
+    assert.equal(playerUrl(base, { name: 'Ana', app: true, reduceMotion }), `${base}?app=1&name=Ana`, String(reduceMotion));
+  }
+});

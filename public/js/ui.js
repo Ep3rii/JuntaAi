@@ -1,5 +1,6 @@
 // Utilitários de interface compartilhados (sem dependências externas).
 import { icon } from './icons.js';
+import { entrar, sair, destacar, suspendMotion, resumeMotion } from './motion.js';
 
 /**
  * Cria elementos DOM com segurança (texto sempre via textContent).
@@ -72,6 +73,11 @@ export function logo(cls = 'logo') {
 // ---------- avisos (toasts) ----------
 
 let toastBox = null;
+/**
+ * Aviso no rodapé (no topo direito em paisagem baixa). Entra com `entrar(below)` 200 ms e sai com
+ * `sair(below)` 160 ms em fantasma (momento `aviso`, mesmo movimento em todo o app — FR-020): o
+ * aviso real sai do DOM na hora, então nada fica cobrindo botões além do tempo do aviso.
+ */
 export function toast(message, level = 'info', ms = 3200) {
   if (!toastBox) {
     toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
@@ -79,16 +85,18 @@ export function toast(message, level = 'info', ms = 3200) {
   }
   const t = h(`div.toast.${level}`, null, message);
   toastBox.append(t);
+  entrar(t, { from: 'below', moment: 'aviso' });
   setTimeout(() => {
-    t.classList.add('out');
-    setTimeout(() => t.remove(), 300);
+    if (t.isConnected) sair(t, { to: 'below', moment: 'aviso', duration: 160 });
   }, ms);
 }
 
 // ---------- recursos do aparelho ----------
 
+/** Vibra só depois de um toque na página (antes disso o navegador bloqueia e reclama no console). */
 export function vibrate(pattern) {
   try {
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
     if (navigator.vibrate) navigator.vibrate(pattern);
   } catch {
     /* ignorado */
@@ -139,13 +147,61 @@ export async function keepAwake() {
   if (!wakeLock || wakeLock.released) await requestWakeLock();
 }
 
-/** Status de conexão no cabeçalho. */
+// ---------- conexão e movimento (008, data-model.md › EstadoDeMovimento) ----------
+
+/**
+ * Conexões que (re)abriram e ainda não pintaram o primeiro `state`: o movimento fica suspenso
+ * (teto de 3000 ms) até todas pintarem, para o estado completo não "repetir" o que passou (SC-008).
+ * O painel do host tem duas conexões (a dele e a do "Jogar também"), por isso a contagem por chave.
+ */
+const pendingPaint = new Set();
+
+/** A conexão `key` voltou: suspende o movimento até ela pintar o primeiro `state`. */
+export function awaitFirstPaint(key) {
+  pendingPaint.add(key);
+  suspendMotion(3000);
+}
+
+/**
+ * Quem pinta o `state` chama isto depois de pintar: se era o primeiro depois de (re)conectar, o
+ * movimento volta no quadro seguinte (`requestAnimationFrame(resumeMotion)`). Com a página oculta (ou
+ * se ela se ocultar antes do quadro), libera na hora: um quadro pendente só rodaria na volta e
+ * cortaria a suspensão de 800 ms de quem reaparece (SC-008).
+ */
+export function firstPaintDone(key) {
+  if (!pendingPaint.delete(key) || pendingPaint.size) return;
+  const resume = () => {
+    if (!pendingPaint.size) resumeMotion();
+  };
+  if (typeof requestAnimationFrame !== 'function' || document.visibilityState === 'hidden') {
+    resume();
+    return;
+  }
+  const run = () => {
+    cancelAnimationFrame(frame);
+    document.removeEventListener('visibilitychange', run);
+    resume();
+  };
+  const frame = requestAnimationFrame(run);
+  document.addEventListener('visibilitychange', run);
+}
+
+/**
+ * Status de conexão no cabeçalho. Na mudança de estado (não na primeira), `destacar` no `#status`
+ * (momento `status-conexao`); ao ficar `online` pela primeira vez ou depois de cair, suspende o
+ * movimento até a página pintar o primeiro `state` (`firstPaintDone('status')`).
+ */
 export function setStatus(state) {
   const el = document.getElementById('status');
   if (!el) return;
+  const prev = el.dataset.state || null;
   el.dataset.state = state;
   el.title = state === 'online' ? 'Conectado' : 'Reconectando…';
   el.setAttribute('aria-label', el.title);
+  if (prev === state) return;
+  // Antes da suspensão: o próprio status ainda acende quando a conexão volta.
+  if (prev) destacar(el, { moment: 'status-conexao' });
+  if (state === 'online') awaitFirstPaint('status');
 }
 
 /** Modais abertos, do mais antigo ao mais recente (Esc fecha só o do topo). */
@@ -162,7 +218,8 @@ export function modal(title, content, { onClose } = {}) {
   const close = () => {
     if (closed) return;
     closed = true;
-    overlay.remove();
+    // Sai em fantasma (inerte, fora da pilha e do leitor de tela): a janela real sai do DOM na hora.
+    sair(overlay, { to: 'fade' });
     const i = modalStack.indexOf(close);
     if (i >= 0) modalStack.splice(i, 1);
     document.removeEventListener('keydown', onKey);
@@ -187,6 +244,7 @@ export function modal(title, content, { onClose } = {}) {
   modalStack.push(close);
   document.addEventListener('keydown', onKey);
   document.body.append(overlay);
+  entrar(overlay, { from: 'fade' });
   return close;
 }
 

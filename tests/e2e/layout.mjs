@@ -5,7 +5,7 @@
 // Fora do `npm test` de propósito (o nome nunca termina em `.test.mjs`). Uso:
 //
 //   npm i --no-save playwright-core        (uma vez; não grava no package.json)
-//   node tests/e2e/layout.mjs [--base http://localhost:8080] [--only central,app,catalog,history,rotation,host,player,polimento,tema]
+//   node tests/e2e/layout.mjs [--base http://localhost:8080] [--only central,app,catalog,history,rotation,host,player,polimento,tema,movimento]
 //                             [--vp 320x640,740x360] [--timeout 3600] [--temas dark,light]
 //
 // Sem `--base`, sobe `node server/index.js --port <porta livre>` com tempo limite (o processo filho
@@ -29,12 +29,20 @@
 // `checkTextContrast`, `boxesOf`/`sameBoxes`. `--passos temaJogosBingo,temaBarras` roda só os
 // passos nomeados da suíte (depuração). Os passos `temaJogos*` (US3) trocam o tema na própria página
 // para comparar o mesmo estado nos dois temas (capturas `007-jogos-<tela>-<tema>-<vp>.png`).
+//
+// Suíte `movimento` (feature 008): specs/008-animacoes/quickstart.md › Automático. Um script de início
+// guarda cada evento `juntaai:motion` em `window.__motion` (`{ name, moment, duration, delay,
+// category, t }`); utilitários `motionEvents`, `runningAnimations`, `sampleScroll`, `withinLimit` e
+// `openRoom` (host + 2 jogadores em contextos separados). Roda uma vez (viewports próprias; `--vp`
+// substitui) e cuida do próprio tema. `--passos` também filtra os passos desta suíte. O passo
+// `movimentoQuadros` mede os quadros com a CPU 4× mais lenta: rode-o com o computador livre.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LIMITS, MOMENTS, momentById } from '../../public/js/motion-core.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
@@ -67,7 +75,7 @@ export const PAGES = {
   player: '/',
 };
 
-const SUITES = ['central', 'app', 'catalog', 'history', 'rotation', 'host', 'player', 'polimento', 'tema'];
+const SUITES = ['central', 'app', 'catalog', 'history', 'rotation', 'host', 'player', 'polimento', 'tema', 'movimento'];
 const only = new Set(String(arg('only', SUITES.join(','))).split(',').map((s) => s.trim()).filter(Boolean));
 const viewports = arg('vp')
   ? String(arg('vp'))
@@ -1247,8 +1255,8 @@ async function hostFlow(page, pl, base, vp) {
     const g = game === 'Bingo' ? 'bingo' : 'velha';
     // Janela de configuração + seletor.
     await page.locator('.game-card', { hasText: game }).first().click();
-    await page.waitForSelector('.modal', { timeout: 3000 });
-    const startBtn = page.locator('.modal button[type=submit]');
+    await page.waitForSelector('.modal-overlay:not(.motion-ghost) .modal', { timeout: 3000 });
+    const startBtn = page.locator('.modal-overlay:not(.motion-ghost) button[type=submit]');
     let r = await modalAction(startBtn);
     record(`janela ${g} ${v}: botão principal visível sem rolar`, r.pass, r.detail);
     const trig = page.locator('.modal .picker-trigger').first();
@@ -1282,8 +1290,8 @@ async function hostFlow(page, pl, base, vp) {
 
     // "Jogar também".
     await page.locator('.gamebar button', { hasText: /Jogar também/ }).or(page.locator('.gamebar button[aria-label="Jogar também"]')).first().click();
-    await page.waitForSelector('.modal input', { timeout: 3000 });
-    const entrar = page.locator('.modal button[type=submit]');
+    await page.waitForSelector('.modal-overlay:not(.motion-ghost) input', { timeout: 3000 });
+    const entrar = page.locator('.modal-overlay:not(.motion-ghost) button[type=submit]');
     r = await modalAction(entrar);
     record(`janela jogar ${g} ${v}: "Entrar no jogo" visível`, r.pass, r.detail);
     await entrar.click();
@@ -1335,7 +1343,7 @@ async function hostFlow(page, pl, base, vp) {
         r = await cellsMin(page, '.host-play-pane');
         record(`embutido-bingo ${v}: células ≥ 44px`, r.pass, r.detail);
       }
-      record(`embutido-bingo ${v}: celebração fora da área isolada`, await page.evaluate(() => !document.querySelector('.host-play-pane .bingo-celebrate, .host-play-pane .confetti')));
+      record(`embutido-bingo ${v}: celebração fora da área isolada`, await page.evaluate(() => !document.querySelector('.host-play-pane .motion-celebrate, .host-play-pane .motion-confetti')));
     } else if (isLS(vp)) {
       r = await checkTogether(page, '.host-play-pane .velha-board', '.host-play-pane .match-status');
       record(`embutido-velha ${v}: tabuleiro e status juntos`, r.pass, r.detail);
@@ -1834,11 +1842,15 @@ export const VP_006_SHOTS = [
   { width: 568, height: 320 },
 ];
 
-/** Animações rodando em `sel` (e dentro dele). */
-const runningAnimations = (page, sel) =>
+/**
+ * Animações rodando em `sel` (e dentro dele); `sel` nulo = a página toda (suíte `movimento`, 008).
+ * Devolve o `id` (WAAPI da biblioteca: `motion:<id>`) ou o nome dos keyframes CSS.
+ */
+const runningAnimations = (page, sel = null) =>
   page.evaluate((s) => {
     const out = [];
-    for (const n of document.querySelectorAll(s)) for (const a of n.getAnimations({ subtree: true })) if (a.playState === 'running') out.push(a.animationName || a.constructor.name);
+    const anims = s ? [...document.querySelectorAll(s)].flatMap((n) => n.getAnimations({ subtree: true })) : document.getAnimations();
+    for (const a of anims) if (a.playState === 'running') out.push(a.id || a.animationName || a.constructor.name);
     return out;
   }, sel);
 
@@ -2056,12 +2068,12 @@ async function polimentoPoses(browser, base) {
 
     // Jogo da Velha: host joga também; Bia vence (Bia 0,1,2; host 3,4,8 — sem linha para o host).
     await page.locator('.game-card', { hasText: 'Jogo da Velha' }).first().click();
-    await page.waitForSelector('.modal', { timeout: 3000 });
-    await page.locator('.modal button[type=submit]').click();
+    await page.waitForSelector('.modal-overlay:not(.motion-ghost) .modal', { timeout: 3000 });
+    await page.locator('.modal-overlay:not(.motion-ghost) button[type=submit]').click();
     await page.waitForSelector('.host-game', { timeout: 5000 });
     await page.locator('.gamebar button', { hasText: /Jogar também/ }).or(page.locator('.gamebar button[aria-label="Jogar também"]')).first().click();
-    await page.waitForSelector('.modal input', { timeout: 3000 });
-    await page.locator('.modal button[type=submit]').click();
+    await page.waitForSelector('.modal-overlay:not(.motion-ghost) input', { timeout: 3000 });
+    await page.locator('.modal-overlay:not(.motion-ghost) button[type=submit]').click();
     await page.waitForFunction(() => document.querySelector('.host-split.playing'), null, { timeout: 5000 });
     await sleep(600);
     await page.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
@@ -2144,8 +2156,8 @@ async function polimentoMascoteMovimento(browser, base) {
         record(`${label}: Início sem animação no mascote`, !hero.length, hero.join(', ') || 'nenhuma');
         record(`${label}: espera no host sem animação no mascote`, !wait.length, `${hasWait} mascote(s); ${wait.join(', ') || 'nenhuma'}`);
       } else {
-        record(`${label}: Início com o mascote animado`, hero.length > 0, hero.join(', ') || 'nenhuma');
-        if (hasWait) record(`${label}: espera no host com o mascote animado`, wait.length > 0, wait.join(', ') || 'nenhuma');
+        record(`${label}: Início com o mascote animado`, hero.some((n) => n.startsWith('motion-')), hero.join(', ') || 'nenhuma');
+        if (hasWait) record(`${label}: espera no host com o mascote animado`, wait.some((n) => n.startsWith('motion-')), wait.join(', ') || 'nenhuma');
       }
     } finally {
       await context.close();
@@ -2635,7 +2647,8 @@ async function temaTroca(browser, base, vp) {
       await themeShot(page, 'aparencia', 'light', vp);
       await page.keyboard.press('Escape');
       await sleep(100);
-      record(`${label}: Esc fecha a janela`, !(await page.locator('.theme-options').count()));
+      // O fantasma da saída (008, .motion-layer) não conta como janela aberta.
+      record(`${label}: Esc fecha a janela`, !(await page.evaluate(() => [...document.querySelectorAll('.theme-options')].filter((n) => !n.closest('.motion-layer')).length)));
     } finally {
       await context.close();
     }
@@ -2879,6 +2892,10 @@ async function temaCores(browser, base, vp) {
         await withTheme(context, theme);
         const spec = await open(page, base);
         await sleep(150);
+        // 008: a etapa entra deslizando (≤ 300 ms); a caixa do cabeçalho é medida já parada.
+        await page
+          .waitForFunction(() => !document.getAnimations().some((x) => String(x.id).startsWith('motion:') && x.playState === 'running'), null, { timeout: 2000 })
+          .catch(() => {});
         const found = await page.evaluate(brandColorsInView, BRAND_RGB);
         for (const k of Object.keys(BRAND_RGB)) record(`${label}: ${k} visível sem rolar (SC-003)`, Boolean(found[k]), found[k] || 'nenhum elemento');
         const s = await page.evaluate(brandStripe, spec.head);
@@ -3047,7 +3064,7 @@ const JOGOS_CAIXAS = [
   '.card',
   '.bingo-btn',
   '.winner-banner',
-  '.bingo-celebrate .box',
+  '.motion-celebrate-box',
   '.match-ui',
   '.match-status',
   '.match-table',
@@ -3076,6 +3093,8 @@ const JOGOS_CAIXAS = [
 async function bothThemes(page, tela, vp, { scope = 'body', extra = null } = {}) {
   const v = vpName(vp);
   const boxes = {};
+  // Um aviso de passagem (ex.: "Bia entrou") sumiria entre as duas medições: espera ele terminar.
+  if (tela !== 'aviso-toast') await page.waitForFunction(() => !document.querySelector('.toast'), null, { timeout: 6000 }).catch(() => {});
   for (const theme of ['light', 'dark']) {
     const label = `tema jogos ${tela} ${theme} ${v}`;
     await setThemeNow(page, theme);
@@ -3186,9 +3205,9 @@ async function hostCleanLobby(page) {
 /** Host abre a janela do jogo e começa; `before(page)` mexe nas opções antes de confirmar. */
 async function hostStartGame(page, game, before = null) {
   await page.locator('.game-card', { hasText: game }).first().click();
-  await page.waitForSelector('.modal', { timeout: 3000 });
+  await page.waitForSelector('.modal-overlay:not(.motion-ghost) .modal', { timeout: 3000 });
   if (before) await before(page);
-  await page.locator('.modal button[type=submit]').click();
+  await page.locator('.modal-overlay:not(.motion-ghost) button[type=submit]').click();
   await page.waitForSelector('.host-game', { timeout: 5000 });
   await sleep(500);
 }
@@ -3260,21 +3279,29 @@ async function temaJogosBingo(browser, base, vp) {
     record(`tema jogos bingo ${v}: cartela fechada (BINGO! liberado)`, ready);
     if (ready) {
       await pl.page.locator('.bingo-btn').click();
-      await pl.page.waitForSelector('.bingo-celebrate', { timeout: 3000 }).catch(() => {});
+      await pl.page.waitForSelector('.motion-celebrate', { timeout: 3000 }).catch(() => {});
+      // A celebração (008) fecha sozinha em 3 s: uma cópia parada fica na tela para as medidas.
+      await pl.page.evaluate(() => {
+        const c = document.querySelector('.motion-celebrate');
+        if (!c) return;
+        const copy = c.cloneNode(true);
+        c.remove();
+        document.body.append(copy);
+      });
       await sleep(200);
-      if (await pl.page.locator('.bingo-celebrate').count()) {
+      if (await pl.page.locator('.motion-celebrate').count()) {
         await bothThemes(pl.page, 'jogador-bingo-celebracao', vp, {
-          scope: '.bingo-celebrate',
+          scope: '.motion-celebrate',
           extra: async (p, theme, label) => {
-            const m = await p.evaluate(mascotHalos, '.bingo-celebrate-stack .mascot');
+            const m = await p.evaluate(mascotHalos, '.motion-celebrate-stack .mascot');
             record(`${label}: mascote "comemorando" dentro de .mascot-halo (US2)`, m.n > 0 && m.ok === m.n, `${m.ok}/${m.n}`);
           },
         });
       }
-      await pl.page.evaluate(() => document.querySelectorAll('.bingo-celebrate, .confetti').forEach((n) => n.remove()));
+      await pl.page.evaluate(() => document.querySelectorAll('.motion-celebrate').forEach((n) => n.remove()));
       await pl.page.evaluate(() => window.scrollTo(0, 0));
       await bothThemes(pl.page, 'jogador-bingo-vencedor', vp);
-      await page.evaluate(() => document.querySelectorAll('.bingo-celebrate, .confetti').forEach((n) => n.remove()));
+      await page.evaluate(() => document.querySelectorAll('.motion-celebrate').forEach((n) => n.remove()));
       await page.locator('.winners').scrollIntoViewIfNeeded().catch(() => {});
       await bothThemes(page, 'host-bingo-vencedor', vp);
     }
@@ -3633,10 +3660,3041 @@ async function tema(browser, base) {
 
 suites.tema = tema;
 
+// ---------- suíte `movimento` (feature 008): specs/008-animacoes/quickstart.md › Automático ----------
+//
+// Esqueleto (T001): gravação dos eventos `juntaai:motion`, utilitários e abertura de host + 2
+// jogadores. Linha de base medida na 3.3.0 (antes da 008): nenhum evento `juntaai:motion` existe e as
+// telas não importam `/js/motion.js`, então os momentos do catálogo (T012, T017, T025) falham até as
+// histórias os ligarem. O passo `movimentoBiblioteca` confere a fundação (T006–T011) na própria
+// página: evento, limite, sentido, cancelamento, modo reduzido e sem rolagem horizontal.
+
+/** Viewports da suíte `movimento` (retrato estreito e paisagem baixa, SC-007); `--vp` substitui. */
+export const MOVIMENTO_VIEWPORTS = [
+  { width: 320, height: 640 },
+  { width: 568, height: 320 },
+];
+
+/** Script de início: guarda cada `juntaai:motion` em `window.__motion` (com o instante `t`). */
+function installMotionRecorder() {
+  window.__motion = [];
+  document.addEventListener('juntaai:motion', (e) => {
+    try {
+      window.__motion.push({ ...(e.detail || {}), t: performance.now() });
+    } catch {
+      /* ignorado */
+    }
+  });
+}
+
+/** Página nova (como `newPage`) com o gravador de eventos instalado antes de qualquer script. */
+export async function motionPage(browser, base, label, vp, opts = {}) {
+  const out = await newPage(browser, base, label, vp, opts);
+  await out.page.addInitScript(installMotionRecorder);
+  if (opts.appReduce) {
+    await out.page.addInitScript(() => {
+      try {
+        localStorage.setItem('juntaai.reduceMotion', '1');
+      } catch {
+        /* ignorado */
+      }
+    });
+  }
+  return out;
+}
+
+/** Eventos `juntaai:motion` gravados (todos ou só os do momento `moment`). */
+export async function motionEvents(page, moment = null) {
+  return page.evaluate((m) => (window.__motion || []).filter((e) => !m || e.moment === m), moment);
+}
+
+/** Esvazia o registro de eventos da página. */
+export async function clearMotionEvents(page) {
+  await page.evaluate(() => {
+    if (Array.isArray(window.__motion)) window.__motion.length = 0;
+  });
+}
+
+/**
+ * Sem rolagem horizontal durante uma animação (SC-007): roda `trigger()` e amostra
+ * `scrollWidth ≤ clientWidth` nas frações `fracs` de `durationMs` (padrão 0 %, 50 % e 100 %).
+ * @returns {Promise<{ pass: boolean, detail: string, samples: object[] }>}
+ */
+export async function sampleScroll(page, trigger, durationMs, fracs = [0, 0.5, 1]) {
+  await page.evaluate(() => {
+    window.__scrollSamples = [];
+  });
+  await trigger();
+  await page.evaluate(
+    ({ durationMs, fracs }) => {
+      const take = (frac) => {
+        const el = document.documentElement;
+        const sw = Math.max(el.scrollWidth, document.body ? document.body.scrollWidth : 0);
+        window.__scrollSamples.push({ frac, sw, cw: el.clientWidth });
+      };
+      for (const f of fracs) {
+        if (f === 0) take(0);
+        else setTimeout(() => requestAnimationFrame(() => take(f)), Math.max(0, f * durationMs - 8));
+      }
+    },
+    { durationMs, fracs }
+  );
+  await sleep(durationMs + 120);
+  const samples = await page.evaluate(() => window.__scrollSamples || []);
+  const bad = samples.filter((s) => s.sw > s.cw);
+  return {
+    pass: samples.length === fracs.length && !bad.length,
+    detail: samples.map((s) => `${Math.round(s.frac * 100)}%: ${s.sw}/${s.cw}`).join(', '),
+    samples,
+  };
+}
+
+/** `delay + duration` de um evento dentro do teto (do momento, se houver; senão da categoria). */
+export function withinLimit(ev) {
+  const m = ev && ev.moment ? momentById(ev.moment) : null;
+  const cap = m && Number.isFinite(m.maxMs) ? m.maxMs : LIMITS[ev && ev.category];
+  if (!Number.isFinite(cap)) return true;
+  return (Number(ev.delay) || 0) + (Number(ev.duration) || 0) <= cap;
+}
+
+/**
+ * Sala com o host e 2 jogadores, cada um no próprio contexto (com o gravador de eventos). O host
+ * começa sem jogo e sem sobras de outros passos. `opts` vai para `motionPage` (ex.: `reducedMotion`).
+ * @returns {Promise<{ host, players, joined: boolean[], close(): Promise<void> }>}
+ */
+export async function openRoom(browser, base, vp, label, opts = {}, names = ['Ana', 'Bia']) {
+  const host = await motionPage(browser, base, `${label} host`, vp, { ...opts, name: 'Hostina' });
+  const players = [];
+  const joined = [];
+  const close = async () => {
+    for (const x of [host, ...players]) await x.context.close().catch(() => {});
+  };
+  try {
+    await TEMA_TELAS.host(host.page, base);
+    await hostCleanLobby(host.page);
+    for (const name of names) {
+      const pl = await motionPage(browser, base, `${label} ${name}`, vp, { ...opts, name });
+      players.push(pl);
+      joined.push(await playerJoin(pl.page, base, name));
+    }
+  } catch (err) {
+    await close();
+    throw err;
+  }
+  return { host, players, joined, close };
+}
+
+const MOVIMENTO_TEST_PAGE = PAGES.central;
+
+/** Fundação (T006–T011) na central: biblioteca importável, evento, limite, fantasma e reduzido. */
+async function movimentoBiblioteca(browser, base, vp) {
+  const v = vpName(vp);
+  const { context, page } = await motionPage(browser, base, `movimento biblioteca ${v}`, vp);
+  try {
+    await page.goto(`${base}${MOVIMENTO_TEST_PAGE}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.central', { timeout: 5000 });
+    record(`movimento biblioteca ${v}: data-motion="full" antes dos módulos`, (await page.evaluate(() => document.documentElement.dataset.motion)) === 'full');
+    record(`movimento biblioteca ${v}: gravador instalado`, await page.evaluate(() => Array.isArray(window.__motion)));
+
+    // Entrada com sentido (central-avancar: 280 ms, de 24 px à direita) dentro do `.central` da
+    // própria central (o `main` recorta o eixo x, FR-029): sem rolagem horizontal.
+    await page.evaluate(() => {
+      const el = document.createElement('div');
+      el.id = 'mov-probe';
+      el.textContent = 'teste';
+      document.querySelector('.central').prepend(el);
+    });
+    const scroll = await sampleScroll(
+      page,
+      () =>
+        page.evaluate(async () => {
+          const m = await import('/js/motion.js');
+          m.entrar(document.getElementById('mov-probe'), { from: 'right', moment: 'central-avancar' });
+        }),
+      280
+    );
+    record(`movimento biblioteca ${v}: entrar sem rolagem horizontal (0/50/100 %)`, scroll.pass, scroll.detail);
+    const ev = await motionEvents(page, 'central-avancar');
+    record(
+      `movimento biblioteca ${v}: evento juntaai:motion de entrar (280 ms, ui, dentro do teto)`,
+      ev.length === 1 && ev[0].name === 'entrar' && ev[0].duration === 280 && ev[0].category === 'ui' && withinLimit(ev[0]),
+      JSON.stringify(ev)
+    );
+
+    // Uma animação por elemento: a nova cancela a anterior; id motion:<nome>; data-moment só durante.
+    const one = await page.evaluate(async () => {
+      const m = await import('/js/motion.js');
+      const el = document.getElementById('mov-probe');
+      m.entrar(el, { from: 'below', moment: 'aviso' });
+      m.destacar(el, { moment: 'status-conexao' });
+      const mine = document.getAnimations().filter((a) => a.effect && a.effect.target === el);
+      const out = { ids: mine.map((a) => a.id), moment: el.dataset.moment || null };
+      m.cancelMotion(document);
+      out.after = document.getAnimations().filter((a) => a.effect && a.effect.target === el && a.playState === 'running').length;
+      out.momentAfter = el.dataset.moment || null;
+      return out;
+    });
+    record(
+      `movimento biblioteca ${v}: uma animação por elemento, id motion:<nome>, cancelMotion no estado final`,
+      one.ids.length === 1 && one.ids[0] === 'motion:destacar' && one.moment === 'status-conexao' && one.after === 0 && one.momentAfter === null,
+      JSON.stringify(one)
+    );
+
+    // Saída em fantasma na camada fixa (aria-hidden, inert), removido ao fim.
+    const exit = await page.evaluate(async () => {
+      const m = await import('/js/motion.js');
+      const el = document.getElementById('mov-probe');
+      const h = m.sair(el, { to: 'left' });
+      const g = document.querySelector('.motion-layer .motion-ghost');
+      const out = { removed: !el.isConnected, ghost: !!g, hidden: g ? g.closest('[aria-hidden="true"]') !== null && g.hasAttribute('inert') : false };
+      await h.finished;
+      out.gone = !document.querySelector('.motion-layer .motion-ghost');
+      return out;
+    });
+    record(`movimento biblioteca ${v}: sair tira o elemento e anima um fantasma inerte`, exit.removed && exit.ghost && exit.hidden && exit.gone, JSON.stringify(exit));
+
+    // Opção do app: reduzir na hora, sem recarregar; nada nasce.
+    await clearMotionEvents(page);
+    const red = await page.evaluate(async () => {
+      const m = await import('/js/motion.js');
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      m.setReduceMotion(true);
+      const attr = document.documentElement.dataset.motion;
+      const h = m.entrar(el, { from: 'pop' });
+      const running = document.getAnimations().filter((a) => a.playState === 'running' && String(a.id).startsWith('motion:')).length;
+      await h.finished;
+      const stored = localStorage.getItem('juntaai.reduceMotion');
+      m.setReduceMotion(false);
+      el.remove();
+      return { attr, running, stored, enabled: m.motionEnabled(), back: document.documentElement.dataset.motion };
+    });
+    const redEv = await motionEvents(page);
+    record(
+      `movimento biblioteca ${v}: setReduceMotion liga data-motion="reduce" e nenhuma animação nasce`,
+      red.attr === 'reduce' && red.running === 0 && red.stored === '1' && !redEv.length && red.back === 'full' && red.enabled,
+      JSON.stringify({ ...red, events: redEv.length })
+    );
+  } finally {
+    await context.close().catch(() => {});
+  }
+
+  // Aparelho pedindo menos movimento e opção gravada: data-motion="reduce" antes do primeiro quadro.
+  for (const [how, opts] of [
+    ['aparelho', { reducedMotion: 'reduce' }],
+    ['opção do app', { appReduce: true }],
+  ]) {
+    const x = await motionPage(browser, base, `movimento reduzido ${how} ${v}`, vp, opts);
+    try {
+      await x.page.goto(`${base}${MOVIMENTO_TEST_PAGE}`, { waitUntil: 'domcontentloaded' });
+      const out = await x.page.evaluate(async () => {
+        const attr = document.documentElement.dataset.motion;
+        const m = await import('/js/motion.js');
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        m.entrar(el, { from: 'right' });
+        m.destacar(el);
+        await new Promise((r) => setTimeout(r, 50));
+        const running = document.getAnimations().filter((a) => a.playState === 'running' && String(a.id).startsWith('motion:')).length;
+        return { attr, running, pref: m.reduceMotionPref() };
+      });
+      const evs = await motionEvents(x.page);
+      record(`movimento reduzido (${how}) ${v}: data-motion="reduce", 0 eventos e 0 animações`, out.attr === 'reduce' && out.running === 0 && !evs.length, JSON.stringify({ ...out, events: evs.length }));
+    } finally {
+      await x.context.close().catch(() => {});
+    }
+  }
+}
+
+/** Host + 2 jogadores em contextos separados (base dos passos do catálogo). */
+async function movimentoSala(browser, base, vp) {
+  const v = vpName(vp);
+  const room = await openRoom(browser, base, vp, `movimento sala ${v}`);
+  try {
+    record(`movimento sala ${v}: 2 jogadores entraram`, room.joined.length === 2 && room.joined.every(Boolean), JSON.stringify(room.joined));
+    for (const [who, page] of [['host', room.host.page], ...room.players.map((p, i) => [`jogador ${i + 1}`, p.page])]) {
+      const ok = await page.evaluate(() => Array.isArray(window.__motion) && document.documentElement.dataset.motion === 'full');
+      record(`movimento sala ${v}: ${who} com gravador e data-motion="full"`, ok);
+    }
+  } finally {
+    await room.close();
+  }
+}
+
+// ---------- US1 (T012): central — etapas com sentido, pressionar, seleção, listas e fases ----------
+
+/**
+ * Script de início: `window.__libAnims()` lista as animações da biblioteca em curso agora (id,
+ * momento, fantasma, classes do alvo, parte `::after` e o primeiro/último `transform`).
+ */
+function installLibAnims() {
+  window.__libAnims = () =>
+    document
+      .getAnimations()
+      .filter((a) => String(a.id).startsWith('motion:') && a.playState === 'running')
+      .map((a) => {
+        const t = a.effect && a.effect.target;
+        const kf = a.effect && typeof a.effect.getKeyframes === 'function' ? a.effect.getKeyframes() : [];
+        return {
+          id: a.id,
+          moment: t && t.dataset ? t.dataset.moment || null : null,
+          ghost: Boolean(t && t.closest && t.closest('.motion-layer')),
+          cls: t ? String(t.className || t.tagName) : '',
+          pseudo: (a.effect && a.effect.pseudoElement) || null,
+          first: kf.length ? String(kf[0].transform || '') : '',
+          last: kf.length ? String(kf[kf.length - 1].transform || '') : '',
+        };
+      });
+}
+
+/** Página do movimento (gravador + `__libAnims`). */
+async function centralMotionPage(browser, base, label, vp, opts = {}) {
+  const out = await motionPage(browser, base, label, vp, opts);
+  await out.page.addInitScript(installLibAnims);
+  return out;
+}
+
+/** Espera o próximo `popstate` (depois do da central) enquanto `act()` roda na página. */
+const POPSTATE_SNAPSHOT = (act) => `new Promise((resolve) => {
+  window.addEventListener('popstate', () => resolve(window.__libAnims()), { once: true });
+  (${act})();
+})`;
+
+/** Sentido de uma troca de etapa: entradas deslizando de `side` e o fantasma saindo para o lado oposto. */
+function stepSense(snap, forward) {
+  const enterFrom = forward ? 'translate(24px' : 'translate(-24px';
+  const wrongFrom = forward ? 'translate(-24px' : 'translate(24px';
+  const ghostTo = forward ? 'translate(-24px' : 'translate(24px';
+  const entries = snap.filter((a) => a.id === 'motion:entrar' && !a.ghost);
+  const ghosts = snap.filter((a) => a.id === 'motion:sair' && a.ghost);
+  const pass = entries.some((a) => a.first.startsWith(enterFrom)) && !entries.some((a) => a.first.startsWith(wrongFrom)) && ghosts.some((a) => a.last.startsWith(ghostTo));
+  return { pass, detail: JSON.stringify({ entries: entries.map((a) => a.first || 'fade'), ghosts: ghosts.map((a) => a.last) }) };
+}
+
+/** Eventos de um momento: ao menos `min`, todos dentro do teto; devolve o detalhe para o registro. */
+async function momentOk(page, moment, min = 1) {
+  const evs = await motionEvents(page, moment);
+  const bad = evs.filter((e) => !withinLimit(e));
+  return {
+    pass: evs.length >= min && !bad.length,
+    detail: `${evs.length} evento(s)${evs.length ? `: ${[...new Set(evs.map((e) => `${e.name} ${e.delay || 0}+${e.duration}ms ${e.category}`))].slice(0, 4).join(', ')}` : ''}${bad.length ? ` · fora do teto: ${bad.length}` : ''}`,
+    events: evs,
+  };
+}
+
+/** Web (sem app): avançar, voltar (seta e histórico), pressionar, selecionar e a grade de jogos. */
+async function movimentoCentral(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento central ${v}: ${s}`;
+  const { context, page } = await centralMotionPage(browser, base, `movimento central ${v}`, vp);
+  try {
+    await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#create-room', { timeout: 5000 });
+    await sleep(300);
+    record(L('primeira etapa ao abrir a página não anima'), (await motionEvents(page)).length === 0, `${(await motionEvents(page)).length} evento(s)`);
+    const len0 = await page.evaluate(() => history.length);
+
+    // Avançar (Início → Criar): entrada da direita, fantasma para a esquerda, sem rolagem horizontal.
+    let snap = [];
+    const fwd = await sampleScroll(
+      page,
+      async () => {
+        snap = await page.evaluate(() => {
+          document.getElementById('create-room').click();
+          return window.__libAnims();
+        });
+      },
+      300
+    );
+    record(L('avançar sem rolagem horizontal (0/50/100 %)'), fwd.pass, fwd.detail);
+    const fs = stepSense(snap, true);
+    record(L('central-avancar: entrar(right) + fantasma sair(left)'), fs.pass, fs.detail);
+    const av = await momentOk(page, 'central-avancar', 2);
+    record(L('central-avancar: eventos dentro do teto (300 ms)'), av.pass && av.events.some((e) => e.name === 'entrar' && e.duration === 280) && av.events.some((e) => e.name === 'sair'), av.detail);
+    const cards = await page.locator('.app-game').count();
+    const lj = await momentOk(page, 'central-lista-jogos', cards);
+    record(L(`central-lista-jogos: ${cards} entradas, lista parada em ≤ 400 ms`), lj.pass && lj.events.length === cards, lj.detail);
+    await sleep(450);
+    const idle = await page.evaluate(() => window.__libAnims().length);
+    record(L('nada da biblioteca rodando depois de 450 ms'), idle === 0, `${idle} em curso`);
+    const s1 = await page.evaluate(() => ({ len: history.length, state: history.state }));
+    // Voltar de Criar: a barra fixa não aparece no fantasma da etapa (saltaria do rodapé).
+    const bar = await page.evaluate(
+      () =>
+        new Promise((ok) => {
+          window.addEventListener(
+            'popstate',
+            () => {
+              const all = [...document.querySelectorAll('.motion-layer .create-bar')];
+              ok({ noFantasma: all.length, visiveis: all.filter((b) => b.getClientRects().length).length });
+            },
+            { once: true }
+          );
+          history.back();
+        })
+    );
+    record(L('voltar de Criar: barra fixa fora do fantasma da etapa'), bar.noFantasma === 1 && bar.visiveis === 0, JSON.stringify(bar));
+    await sleep(450);
+    await page.evaluate(() => document.getElementById('create-room').click());
+    await sleep(450);
+
+    record(L('histórico da 005: Criar empilha uma entrada'), s1.len === len0 + 1 && s1.state && s1.state.juntaaiView === 'criar', JSON.stringify(s1));
+
+    // Selecionar outro jogo: estado aplicado na hora; cartão + selo animam.
+    await clearMotionEvents(page);
+    const sel = await page.evaluate(() => {
+      const card = document.querySelector('.app-game[aria-pressed="false"]');
+      if (!card) return null;
+      card.click();
+      const anims = window.__libAnims();
+      return { pressed: card.getAttribute('aria-pressed'), anims: anims.map((a) => `${a.id}${a.cls.includes('app-game-check') ? ' selo' : ''}`) };
+    });
+    const sj = await momentOk(page, 'central-selecionar-jogo');
+    record(
+      L('central-selecionar-jogo: aria-pressed na hora, cartão e selo animam'),
+      sel && sel.pressed === 'true' && sj.pass && sel.anims.includes('motion:selecionar selo'),
+      `${JSON.stringify(sel)} · ${sj.detail}`
+    );
+    await sleep(350);
+
+    // Pressionar: :active escala e esmaece em ≤ 100 ms; botão inativo não anima.
+    const press = async (selector) => {
+      const box = await page.locator(selector).first().boundingBox();
+      if (!box) return null;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await sleep(100);
+      const st = await page.evaluate((s) => {
+        const cs = getComputedStyle(document.querySelector(s));
+        const m = /matrix\(([^,]+),/.exec(cs.transform);
+        return { scale: m ? Number(m[1]) : 1, opacity: Number(cs.opacity), transition: cs.transitionProperty };
+      }, selector);
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+      return st;
+    };
+    const pr = await press('.app-game[aria-pressed="false"]');
+    record(
+      L('central-pressionar: :active → scale(0.96) e opacidade 0,88 em ≤ 100 ms'),
+      pr && Math.abs(pr.scale - 0.96) < 0.006 && Math.abs(pr.opacity - 0.88) < 0.01 && !/filter|background|color|shadow/.test(pr.transition),
+      JSON.stringify(pr)
+    );
+    await page.evaluate(() => {
+      const b = document.createElement('button');
+      b.id = 'mov-disabled';
+      b.type = 'button';
+      b.disabled = true;
+      b.textContent = 'inativo';
+      Object.assign(b.style, { position: 'fixed', top: '50%', left: '50%', zIndex: '200' });
+      document.body.appendChild(b);
+    });
+    const pd = await press('#mov-disabled');
+    record(L('central-pressionar: botão inativo não anima'), pd && pd.scale === 1 && Math.abs(pd.opacity - 0.5) < 0.01, JSON.stringify(pd));
+    await page.evaluate(() => document.getElementById('mov-disabled').remove());
+    await sleep(150);
+
+    // Voltar pela seta da tela: entrada da esquerda, fantasma para a direita.
+    await clearMotionEvents(page);
+    const back = await sampleScroll(
+      page,
+      async () => {
+        snap = await page.evaluate(POPSTATE_SNAPSHOT(() => document.querySelector('.screen-back').click()));
+      },
+      300
+    );
+    record(L('voltar sem rolagem horizontal (0/50/100 %)'), back.pass, back.detail);
+    const bs = stepSense(snap, false);
+    record(L('central-voltar (seta): entrar(left) + fantasma sair(right)'), bs.pass && (await view(page)) === 'inicio', bs.detail);
+    const vo = await momentOk(page, 'central-voltar', 2);
+    record(L('central-voltar (seta): eventos dentro do teto'), vo.pass, vo.detail);
+    const s2 = await page.evaluate(() => ({ len: history.length, state: history.state }));
+    record(L('histórico da 005: voltar mantém a entrada de Criar à frente'), s2.len === len0 + 1 && !(s2.state && s2.state.juntaaiView), JSON.stringify(s2));
+    await sleep(350);
+
+    // Voltar por history.back() (gesto/navegador): também "voltar".
+    await page.click('#create-room');
+    await waitView(page, 'criar');
+    await sleep(450);
+    await clearMotionEvents(page);
+    snap = await page.evaluate(POPSTATE_SNAPSHOT(() => history.back()));
+    const hs = stepSense(snap, false);
+    record(L('central-voltar (history.back): entrar(left) + fantasma sair(right)'), hs.pass, hs.detail);
+    const vh = await momentOk(page, 'central-voltar', 2);
+    record(L('central-voltar (history.back): eventos dentro do teto'), vh.pass, vh.detail);
+    const s3 = await page.evaluate(() => history.length);
+    record(L('histórico da 005: reabrir Criar não acumula entradas'), s3 === len0 + 1, `${len0} → ${s3}`);
+    await sleep(350);
+
+    // Recarregar em Criar: a etapa volta sem movimento (linha de base).
+    await page.click('#create-room');
+    await waitView(page, 'criar');
+    await sleep(400);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitView(page, 'criar');
+    await sleep(400);
+    const re = await motionEvents(page);
+    record(L('recarregar em Criar: nada anima (nem a grade)'), (await view(page)) === 'criar' && re.length === 0, `${re.length} evento(s)`);
+  } finally {
+    await context.close().catch(() => {});
+  }
+
+  // SC-004: tocar "Criar sala" e, 60 ms depois, um jogo — o toque vale e a transição termina na hora.
+  {
+    const { context: c2, page: p2 } = await centralMotionPage(browser, base, `movimento central SC-004 ${v}`, vp);
+    try {
+      await p2.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      await p2.waitForSelector('#create-room', { timeout: 5000 });
+      await sleep(200);
+      await p2.evaluate(() => document.getElementById('create-room').click());
+      await sleep(60);
+      const target = await p2.evaluate(() => {
+        const vh = window.innerHeight;
+        const cards = [...document.querySelectorAll('.app-game[aria-pressed="false"]')];
+        const i = cards.findIndex((c) => {
+          const r = c.getBoundingClientRect();
+          return r.top + r.height / 2 > 0 && r.top + r.height / 2 < vh;
+        });
+        if (i < 0) return null;
+        const r = cards[i].getBoundingClientRect();
+        cards[i].dataset.e2eTarget = '1';
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, running: window.__libAnims().length };
+      });
+      if (!target) record(`movimento central SC-004 ${v}: jogo visível para tocar`, false, 'nenhum cartão na janela');
+      else {
+        await p2.mouse.click(target.x, target.y);
+        const after = await p2.evaluate(() => ({
+          pressed: document.querySelector('[data-e2e-target]').getAttribute('aria-pressed'),
+          running: window.__libAnims().filter((a) => a.id !== 'motion:selecionar').map((a) => `${a.id} ${a.moment || ''}`),
+        }));
+        record(
+          `movimento central SC-004 ${v}: toque 60 ms depois vale e nada da central fica rodando`,
+          target.running > 0 && after.pressed === 'true' && after.running.length === 0,
+          JSON.stringify({ duranteTransicao: target.running, ...after })
+        );
+      }
+    } finally {
+      await c2.close().catch(() => {});
+    }
+  }
+
+  // Grade de 12 cartões (catálogo simulado): inteira visível e tocável em ≤ 400 ms.
+  {
+    const { context: c3, page: p3 } = await centralMotionPage(browser, base, `movimento central 12 jogos ${v}`, vp, { catalogSize: 12 });
+    try {
+      await p3.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      await p3.waitForSelector('#create-room', { timeout: 5000 });
+      await sleep(200);
+      await p3.evaluate(() => document.getElementById('create-room').click());
+      // 400 ms do toque + um quadro (a animação começa no quadro seguinte ao toque).
+      await sleep(420);
+      const g = await p3.evaluate(() => {
+        const cards = [...document.querySelectorAll('.app-game')];
+        const running = window.__libAnims().filter((a) => a.id !== 'motion:sair').length;
+        const faded = cards.filter((c) => Number(getComputedStyle(c).opacity) < 1).length;
+        // Cartões sob a barra fixa de Criar ficam acessíveis rolando (garantia da 005), não contam aqui.
+        const bar = document.querySelector('.create-bar');
+        const vh = bar ? bar.getBoundingClientRect().top : window.innerHeight;
+        let tappable = 0;
+        let inView = 0;
+        for (const c of cards) {
+          const r = c.getBoundingClientRect();
+          const cy = r.top + r.height / 2;
+          if (cy <= 0 || cy >= vh) continue;
+          inView++;
+          const hit = document.elementFromPoint(r.left + r.width / 2, cy);
+          if (hit && c.contains(hit)) tappable++;
+        }
+        return { cards: cards.length, running, faded, inView, tappable };
+      });
+      const ev = await motionEvents(p3, 'central-lista-jogos');
+      const ends = ev.map((e) => (e.delay || 0) + e.duration);
+      record(
+        `movimento central 12 jogos ${v}: grade inteira visível e tocável em ≤ 400 ms`,
+        g.cards === 12 && g.running === 0 && g.faded === 0 && g.inView > 0 && g.tappable === g.inView && ev.length === 12 && Math.max(...ends) <= 400,
+        `${JSON.stringify(g)} · ${ev.length} eventos, fim ${Math.max(0, ...ends)} ms`
+      );
+    } finally {
+      await c3.close().catch(() => {});
+    }
+  }
+}
+
+/** App simulado: fases de Entrar, salas (entrada em sequência e sala nova), radar e "voltar" do Android. */
+async function movimentoCentralApp(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento central app ${v}: ${s}`;
+  const { context, page } = await centralMotionPage(browser, base, `movimento central app ${v}`, vp, { app: true });
+  try {
+    await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#join-room', { timeout: 5000 });
+    await sleep(200);
+    await page.click('#join-room');
+    await waitView(page, 'entrar');
+    await page.locator('.room-card').nth(FAKE_ROOMS.length - 1).waitFor({ timeout: 6000 }).catch(() => {});
+    await sleep(450);
+    const fe = await momentOk(page, 'central-fase-entrar');
+    record(L('central-fase-entrar: bloco da fase nova aparece (fade) dentro do teto'), fe.pass && fe.events.every((e) => e.name === 'entrar'), fe.detail);
+    const ls = await momentOk(page, 'central-lista-salas');
+    record(L('central-lista-salas: salas entram em sequência, lista parada em ≤ 400 ms'), ls.pass, ls.detail);
+    const idle = await page.evaluate(() => window.__libAnims().length);
+    record(L('nada da biblioteca rodando depois da fase found'), idle === 0, `${idle} em curso`);
+
+    // Sala nova (atualização da busca): só ela entra; as já pintadas não repetem a entrada.
+    await clearMotionEvents(page);
+    await page.evaluate(() => window.__juntaaiSim.emit('LocalServer', 'serviceFound', { name: 'Sala Nova', host: '10.0.0.29', port: 8090 }));
+    await page.waitForFunction(() => document.querySelectorAll('.room-card').length >= 4, null, { timeout: 3000 }).catch(() => {});
+    await sleep(700);
+    const nw = (await motionEvents(page, 'central-lista-salas')).filter((e) => e.name === 'entrar');
+    const cards = await page.locator('.room-card').count();
+    record(L('central-lista-salas: sala nova anima sozinha (animateList)'), cards === FAKE_ROOMS.length + 1 && nw.length === 1 && nw.every(withinLimit), `${cards} cartões · ${nw.length} entrada(s)`);
+
+    // Sala que não responde: a rolagem até o endereço só é suave com movimento.
+    const scrolls = await page.evaluate(async () => {
+      const m = await import('/js/motion.js');
+      const orig = Element.prototype.scrollIntoView;
+      const seen = [];
+      Element.prototype.scrollIntoView = function (o) {
+        if (this.matches('form')) seen.push(o && o.behavior);
+      };
+      const realFetch = window.fetch;
+      window.fetch = () => Promise.reject(new Error('sem resposta'));
+      const out = [];
+      for (const reduce of [false, true]) {
+        m.setReduceMotion(reduce);
+        seen.length = 0;
+        const card = [...document.querySelectorAll('.room-card')].find((c) => /Sem resposta/.test(c.textContent));
+        if (card) card.click();
+        for (let i = 0; i < 60 && !seen.length; i++) await new Promise((r) => setTimeout(r, 100));
+        out.push(seen[0] || null);
+      }
+      m.setReduceMotion(false);
+      window.fetch = realFetch;
+      Element.prototype.scrollIntoView = orig;
+      return out;
+    });
+    record(L('sala sem resposta: rolagem suave só com movimento'), scrolls[0] === 'smooth' && scrolls[1] === 'auto', JSON.stringify(scrolls));
+
+    // "Voltar" do Android: sempre com sentido "voltar".
+    await clearMotionEvents(page);
+    const snap = await page.evaluate(POPSTATE_SNAPSHOT(() => window.__juntaaiSim.emit('App', 'backButton', { canGoBack: true })));
+    const bs = stepSense(snap, false);
+    record(L('central-voltar ("voltar" do Android): entrar(left) + fantasma sair(right)'), bs.pass && (await view(page)) === 'inicio', bs.detail);
+    const vo = await momentOk(page, 'central-voltar', 2);
+    record(L('central-voltar ("voltar" do Android): eventos dentro do teto'), vo.pass, vo.detail);
+  } finally {
+    await context.close().catch(() => {});
+  }
+
+  // Procurando: radar e mascote no laço `aguardar`; a 1ª pintura de Entrar não anima a fase.
+  const { context: c2, page: p2 } = await centralMotionPage(browser, base, `movimento central radar ${v}`, vp, { app: true, rooms: [] });
+  try {
+    await openJoin(p2, base);
+    await sleep(400);
+    const css = await runningAnimations(p2, '.radar');
+    record(
+      L('central-radar: ondas e mascote no laço motion-aguardar-*'),
+      css.includes('motion-aguardar-radar') && css.includes('motion-aguardar-mascote'),
+      [...new Set(css)].join(', ') || 'nenhuma'
+    );
+    const fe = await motionEvents(p2, 'central-fase-entrar');
+    record(L('abrir Entrar: a primeira fase aparece sem movimento'), fe.length === 0, `${fe.length} evento(s)`);
+    const qr = await p2.evaluate(() => {
+      const b = document.getElementById('scan-qr');
+      return b ? getComputedStyle(b).transitionProperty : null;
+    });
+    record(L('#scan-qr troca de classe na hora (só transform/opacity em transição)'), qr === null || !/color|background|border|shadow|filter|all/.test(qr), String(qr));
+  } finally {
+    await c2.close().catch(() => {});
+  }
+}
+
+// ---------- US2 (T017): Bingo, partidas por turnos e Jogo da Velha ----------
+
+/** Esvazia o registro de eventos de várias páginas. */
+async function clearAllMotion(pages) {
+  for (const p of pages) await clearMotionEvents(p).catch(() => {});
+}
+
+/** Eventos de um momento com um nome de movimento (ex.: só os `comemorar`). */
+async function namedEvents(page, moment, name) {
+  return (await motionEvents(page, moment)).filter((e) => !name || e.name === name);
+}
+
+/** Todos os eventos `comemorar` (pulo do mascote e confete) da página. */
+async function celebrations(page) {
+  return (await motionEvents(page)).filter((e) => e.name === 'comemorar');
+}
+
+/** Roda NA PÁGINA: nomes das animações CSS em curso nos elementos de `sel`. */
+function cssAnimationNames(sel) {
+  const out = [];
+  for (const el of document.querySelectorAll(sel)) {
+    for (const a of el.getAnimations()) if (a.animationName && a.playState === 'running') out.push(a.animationName);
+  }
+  return out;
+}
+
+/** Reabre a página (primeira pintura com o jogo em andamento, ainda sem toque: nada vibra nem reclama). */
+async function reopen(page) {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+}
+
+/** Retângulos se cruzam? */
+const intersects = (a, b) => Boolean(a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
+
+/** Bingo: sorteio, histórico, marcar/desmarcar, recusa, pronto, vitória e anúncio (US2). */
+async function movimentoBingo(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento bingo ${v}: ${s}`;
+  const room = await openRoom(browser, base, vp, `movimento bingo ${v}`);
+  const host = room.host.page;
+  const [pa, pb] = room.players.map((p) => p.page);
+  const pages = [host, pa, pb];
+  try {
+    for (const p of pages) await p.evaluate(installLibAnims);
+    // 1ª rodada: marcação manual (marcar, desmarcar e recusa).
+    await hostStartGame(host, 'Bingo', async (p) => {
+      const auto = p.locator('.modal label', { hasText: 'Marcar números automaticamente' }).locator('input');
+      if (await auto.count()) await auto.uncheck().catch(() => {});
+    });
+    await pa.waitForSelector('.bingo-player', { timeout: 5000 });
+    await sleep(400);
+    record(L('abrir o jogo: a primeira pintura não anima'), !(await motionEvents(pa)).some((e) => /^bingo-/.test(e.moment || '')), JSON.stringify((await motionEvents(pa)).map((e) => e.moment)));
+    const draw = host.getByRole('button', { name: /Sortear número/ });
+    await draw.click();
+    await sleep(700);
+    await clearAllMotion(pages);
+    await draw.click();
+    await sleep(700);
+    for (const [who, p] of [
+      ['host', host],
+      ['jogador', pa],
+    ]) {
+      const so = await momentOk(p, 'bingo-sorteio');
+      record(L(`bingo-sorteio (${who}): entrar(bounce) 450 ms ≤ 600`), so.pass && so.events.every((e) => e.name === 'entrar' && e.duration === 450), so.detail);
+      const hi = await momentOk(p, 'bingo-historico');
+      record(L(`bingo-historico (${who}): entrar(left) 200 ms ≤ 300`), hi.pass && hi.events.every((e) => e.name === 'entrar'), hi.detail);
+    }
+    // Primeira pintura com o sorteio em andamento (página reaberta): nada anima.
+    await reopen(pb);
+    await pb.waitForSelector('.bingo-player .ball-stage .ball', { timeout: 6000 }).catch(() => {});
+    await sleep(800);
+    const reopened = (await motionEvents(pb)).filter((e) => /^bingo-/.test(e.moment || ''));
+    record(L('reabrir com o sorteio em andamento: sem replay da bola'), (await pb.locator('.bingo-player').count()) === 1 && reopened.length === 0, `${reopened.length} evento(s)`);
+    await pb.evaluate(installLibAnims);
+
+    // Marcar e desmarcar uma casa já sorteada (classe na hora; depois o movimento).
+    let found = false;
+    for (let i = 0; i < 40 && !found; i++) {
+      found = await pa.evaluate(() => {
+        const drawn = new Set([...document.querySelectorAll('.board.mini .board-cell.on')].map((c) => c.textContent.trim()));
+        const cell = [...document.querySelectorAll('.bingo-player .card button.cell:not(.free):not(.marked)')].find((c) => drawn.has(c.textContent.trim()));
+        if (cell) cell.dataset.e2e = 'marcar';
+        return Boolean(cell);
+      });
+      if (!found) {
+        await draw.click().catch(() => {});
+        await sleep(250);
+      }
+    }
+    record(L('há uma casa sorteada na cartela para marcar'), found);
+    if (found) {
+      await clearMotionEvents(pa);
+      const cell = pa.locator('[data-e2e="marcar"]');
+      await cell.click();
+      const marked = await cell.evaluate((c) => c.classList.contains('marked'));
+      const mk = await momentOk(pa, 'bingo-marcar');
+      record(L('bingo-marcar: classe marked na hora + selecionar 160 ms'), marked && mk.pass && mk.events.every((e) => e.name === 'selecionar' && e.duration === 160), mk.detail);
+      await sleep(400);
+      await cell.click();
+      const unmarked = await cell.evaluate((c) => !c.classList.contains('marked'));
+      const um = await momentOk(pa, 'bingo-desmarcar');
+      record(L('bingo-desmarcar: selecionar(off) 120 ms'), unmarked && um.pass && um.events.every((e) => e.name === 'selecionar' && e.duration === 120), um.detail);
+      await sleep(400);
+    }
+
+    // BINGO! recusado: tremido junto do aviso, sem rolagem horizontal.
+    await clearMotionEvents(pa);
+    const shake = await sampleScroll(pa, () => pa.locator('.bingo-btn').click(), 700, [0, 0.25, 0.5, 0.75, 1]);
+    const rc = await momentOk(pa, 'bingo-recusa');
+    record(L('bingo-recusa: recusar 300 ms junto do aviso de erro'), rc.pass && rc.events.every((e) => e.name === 'recusar') && (await pa.locator('.toast').count()) > 0, rc.detail);
+    record(L('tremido sem rolagem horizontal'), shake.pass, shake.detail);
+    record(L('recusa sem celebração'), (await celebrations(pa)).length === 0);
+
+    // 2ª rodada: marcação automática até alguém fechar a cartela (pronto → vitória).
+    await endAnyGame(host);
+    await hostStartGame(host, 'Bingo', async (p) => {
+      const auto = p.locator('.modal label', { hasText: 'Marcar números automaticamente' }).locator('input');
+      if (await auto.count()) await auto.check().catch(() => {});
+    });
+    await pa.waitForSelector('.bingo-player', { timeout: 5000 });
+    await pb.waitForSelector('.bingo-player', { timeout: 5000 });
+    let winner = null;
+    for (let i = 0; i < 80 && !winner; i++) {
+      await draw.click().catch(() => {});
+      await sleep(90);
+      if (await pa.locator('.bingo-btn.ready').count()) winner = pa;
+      else if (await pb.locator('.bingo-btn.ready').count()) winner = pb;
+    }
+    record(L('cartela fechada (BINGO! pronto)'), Boolean(winner));
+    if (!winner) return;
+    const other = winner === pa ? pb : pa;
+    await sleep(200);
+    const pulse = await winner.evaluate(cssAnimationNames, '.bingo-btn.ready');
+    record(L('bingo-pronto: laço motion-pulsar só em .bingo-btn.ready'), pulse.includes('motion-pulsar'), JSON.stringify(pulse));
+    await clearAllMotion(pages);
+
+    // Vitória: celebração no vencedor (36 peças, role="alert" uma vez), sem rolagem horizontal.
+    // O botão pulsa sem parar (laço): clique sem esperar o elemento ficar parado.
+    const conf = await sampleScroll(winner, () => winner.locator('.bingo-btn').click({ force: true }), 1200);
+    const st = await winner.evaluate(() => {
+      const c = document.querySelectorAll('.motion-celebrate');
+      const el = c[0];
+      const box = el ? el.querySelector('.motion-celebrate-box') : null;
+      const btn = document.querySelector('.bingo-btn');
+      const r = (n) => (n ? n.getBoundingClientRect().toJSON() : null);
+      return {
+        n: c.length,
+        alert: el ? el.getAttribute('role') : null,
+        alerts: document.querySelectorAll('[role="alert"].motion-celebrate').length,
+        pieces: el ? el.querySelectorAll('.motion-confetti i').length : 0,
+        mascot: el ? Boolean(el.querySelector('.mascot.pose-comemorando')) : false,
+        compact: el ? el.classList.contains('is-compact') : false,
+        box: r(box),
+        btn: r(btn),
+        ready: Boolean(document.querySelector('.bingo-btn.ready')),
+      };
+    });
+    record(L('bingo-vitoria: .motion-celebrate com role="alert" (uma), mascote comemorando'), st.n === 1 && st.alert === 'alert' && st.alerts === 1 && st.mascot, JSON.stringify({ n: st.n, alert: st.alert, mascot: st.mascot }));
+    record(L('bingo-vitoria: confete de 36 peças'), st.pieces === 36, String(st.pieces));
+    const vi = await momentOk(winner, 'bingo-vitoria', 37);
+    record(L('bingo-vitoria: pulo 560 ms + quedas ≤ 2,6 s, tudo ≤ 3 s'), vi.pass && vi.events.filter((e) => e.name === 'comemorar').length === 37 && vi.events.some((e) => e.duration === 560), vi.detail);
+    record(L('confete sem rolagem horizontal'), conf.pass, conf.detail);
+    record(L('BINGO! pronto para de pulsar com o fim da rodada'), !st.ready && !(await winner.evaluate(cssAnimationNames, '.bingo-btn')).includes('motion-pulsar'));
+    if (isLS(vp)) {
+      record(L('paisagem baixa: celebração compact sem cobrir a barra de ações'), st.compact && !intersects(st.box, st.btn), JSON.stringify({ compact: st.compact, box: st.box, btn: st.btn }));
+    }
+    // Um toque só fecha (não passa para o que está embaixo); o toque seguinte vale.
+    const tap = await winner.evaluate(() => {
+      const c = document.querySelector('.motion-celebrate');
+      if (!c) return null;
+      // Borda esquerda (recuo do main): embaixo não há botão inativo, que nem receberia o clique.
+      const x = 4;
+      const y = Math.round(window.innerHeight / 2);
+      const under = document.elementsFromPoint(x, y).find((n) => !c.contains(n) && n !== c);
+      window.__tapThrough = 0;
+      if (under) under.addEventListener('click', () => window.__tapThrough++, true);
+      return { x, y, under: under ? under.tagName : null };
+    });
+    if (tap) {
+      await winner.mouse.click(tap.x, tap.y);
+      await sleep(150);
+      const after1 = await winner.evaluate(() => ({ open: document.querySelectorAll('.motion-celebrate').length, through: window.__tapThrough }));
+      await winner.mouse.click(tap.x, tap.y);
+      await sleep(150);
+      const through2 = await winner.evaluate(() => window.__tapThrough);
+      record(L('um toque fecha a celebração e não passa para baixo; o seguinte vale'), after1.open === 0 && after1.through === 0 && through2 >= 1, JSON.stringify({ ...after1, through2, under: tap.under }));
+    } else record(L('celebração aberta para o toque'), false);
+
+    // Os outros: anúncio discreto (jogador na faixa, host no painel), sem confete.
+    await sleep(300);
+    const an = await momentOk(other, 'bingo-anuncio', 2);
+    record(L('bingo-anuncio (outro jogador): entrar + destacar na .winner-banner'), an.pass && an.events.some((e) => e.name === 'entrar') && an.events.some((e) => e.name === 'destacar'), an.detail);
+    record(L('outro jogador: sem celebração nem confete'), (await other.locator('.motion-celebrate').count()) === 0 && (await celebrations(other)).length === 0);
+    const ha = await momentOk(host, 'bingo-anuncio', 2);
+    record(L('bingo-anuncio (host): entrar + destacar no section.panel.winners'), ha.pass && (await host.locator('section.panel.winners:not([hidden])').count()) === 1, ha.detail);
+    record(L('host: BINGO! sem celebração nem confete'), (await host.locator('.motion-celebrate').count()) === 0 && (await celebrations(host)).length === 0);
+
+    for (const [who, evs] of [
+      ['outro jogador', an.events],
+      ['host', ha.events],
+    ]) {
+      const span = Math.max(...evs.map((e) => e.t + (e.delay || 0) + e.duration)) - Math.min(...evs.map((e) => e.t));
+      record(L(`bingo-anuncio (${who}): do começo ao fim ≤ 300 ms, sem fila`), span <= 316, `${Math.round(span)} ms`);
+    }
+    // Leitor de tela: host e quem não venceu ouvem o vencedor uma vez; o vencedor tem o role="alert".
+    const wName = winner === pa ? 'Ana' : 'Bia';
+    const live = [];
+    for (const p of [host, other, winner]) live.push(await p.evaluate(() => [...document.querySelectorAll('body > .bingo-live[role="status"]')].map((n) => n.textContent)));
+    const said = `BINGO! ${wName} venceu!`;
+    record(L('leitor de tela: vencedor anunciado no host e no outro jogador'), JSON.stringify(live) === JSON.stringify([[said], [said], ['']]), JSON.stringify(live));
+
+    // Fecha sozinha em 3 s (biblioteca, na página do outro jogador).
+    const auto = await other.evaluate(async () => {
+      const m = await import('/js/motion.js');
+      m.comemorar({ title: 'Teste', confetti: false, area: 'full' });
+      await new Promise((r) => setTimeout(r, 2500));
+      const at2500 = document.querySelectorAll('.motion-celebrate').length;
+      await new Promise((r) => setTimeout(r, 600));
+      return { at2500, at3100: document.querySelectorAll('.motion-celebrate').length };
+    });
+    record(L('celebração fecha sozinha em ≤ 3 s'), auto.at2500 === 1 && auto.at3100 === 0, JSON.stringify(auto));
+    await endAnyGame(host);
+    await sleep(300);
+    record(L('fim do jogo: nenhuma região viva sobra'), (await host.locator('.bingo-live').count()) + (await other.locator('.bingo-live').count()) === 0);
+  } finally {
+    await room.close();
+  }
+}
+
+/** Página de quem joga agora (tabuleiro jogável no próprio cartão). */
+const MINE_PLAYABLE = '.match-table:not(.watching) .velha-board.playable';
+
+/** Roda NA PÁGINA: a casa `c` dentro de `sel` (cartão próprio, assistido ou do host) tem marca? */
+function hasMark({ sel, c }) {
+  const el = document.querySelector(`${sel} .velha-cell[data-cell="${c}"]`);
+  return Boolean(el && el.textContent.trim());
+}
+
+/**
+ * Jogo da Velha com 3 jogadores (uma mesa e um de fora que assiste): início, jogadas (jogador,
+ * adversário, espectador e host), "Sua vez", linha vencedora, resultado, revanche, empate,
+ * pensando, encerrado pelo host e abandono (US2).
+ */
+async function movimentoVelha(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento velha ${v}: ${s}`;
+  const names = ['Ana', 'Bia', 'Caio'];
+  const room = await openRoom(browser, base, vp, `movimento velha ${v}`, {}, names);
+  const host = room.host.page;
+  const players = room.players.map((p, i) => ({ name: names[i], page: p.page }));
+  const pages = [host, ...players.map((p) => p.page)];
+  try {
+    for (const p of pages) await p.evaluate(installLibAnims);
+    await hostStartGame(host, 'Jogo da Velha');
+    await sleep(400);
+    await clearAllMotion(pages);
+    await host.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await sleep(1000);
+    const seated = [];
+    const benched = [];
+    for (const p of players) ((await p.page.locator('.match-table:not(.watching) .velha-board').count()) ? seated : benched).push(p);
+    record(L('uma mesa e um jogador de fora'), seated.length === 2 && benched.length === 1, `${seated.length} sentados`);
+    if (seated.length !== 2) return;
+    for (const p of [...seated.map((x) => x.page), host]) {
+      const ti = await momentOk(p, 'turno-inicio', 2);
+      record(L(`turno-inicio: entrar(fade) no tabuleiro + destacar no assento da vez (${p === host ? 'host' : 'jogador'})`), ti.pass && ti.events.some((e) => e.name === 'entrar') && ti.events.some((e) => e.name === 'destacar'), ti.detail);
+    }
+    const spec = benched[0];
+    await spec.page.getByRole('button', { name: 'Assistir' }).first().click().catch(() => {});
+    await spec.page.waitForSelector('.match-table.watching .velha-board', { timeout: 3000 }).catch(() => {});
+    await sleep(300);
+
+    const mover = async () => {
+      for (const p of seated) if (await p.page.locator(MINE_PLAYABLE).count()) return p;
+      return null;
+    };
+    const firstStarter = (await mover())?.name;
+    /** Jogada na casa `cell` por quem está na vez; mede quanto a marca leva para aparecer nos outros. */
+    const play = async (cell, measure = false) => {
+      const a = await mover();
+      if (!a) return null;
+      const b = seated.find((p) => p !== a);
+      await clearAllMotion(pages);
+      const t0 = Date.now();
+      await a.page.locator(`${MINE_PLAYABLE} .velha-cell[data-cell="${cell}"]`).click();
+      const seen = async (page, sel) =>
+        page.waitForFunction(hasMark, { sel, c: cell }, { timeout: 3000, polling: 16 }).then(
+          () => Date.now() - t0,
+          () => Infinity
+        );
+      const ms = { adversario: await seen(b.page, '.match-table:not(.watching)') };
+      if (measure) {
+        ms.espectador = await seen(spec.page, '.match-table.watching');
+        ms.host = await seen(host, '.host-pane .match-table');
+      }
+      await sleep(450);
+      return { a, b, ms };
+    };
+
+    // 1ª jogada: marca entra em todos; "Sua vez" uma vez no adversário; SC-005 (< 1 s).
+    const m1 = await play(0, true);
+    if (!m1) return record(L('primeira jogada'), false);
+    for (const [who, page] of [
+      ['jogador', m1.a.page],
+      ['adversário', m1.b.page],
+      ['espectador', spec.page],
+      ['host', host],
+    ]) {
+      const tj = await momentOk(page, 'turno-jogada', 1);
+      record(L(`turno-jogada (${who}): entrar(pop) 220 ms ≤ 250`), tj.pass && tj.events.length === 1 && tj.events[0].name === 'entrar' && tj.events[0].duration === 220, tj.detail);
+    }
+    record(L('SC-005: marca no adversário, no espectador e no host em < 1 s'), Object.values(m1.ms).every((x) => x < 1000), JSON.stringify(m1.ms));
+    const sv = await namedEvents(m1.b.page, 'turno-sua-vez', 'destacar');
+    const svA = await namedEvents(m1.a.page, 'turno-sua-vez');
+    record(L('turno-sua-vez: um destacar por troca no adversário, nenhum em quem jogou'), sv.length === 1 && svA.length === 0, `${sv.length}/${svA.length}`);
+    const loops = await m1.b.page.evaluate(cssAnimationNames, '.match-turn, .match-table');
+    record(L('turno-sua-vez: nenhum laço no "Sua vez"'), loops.length === 0, JSON.stringify(loops));
+
+    // Primeira pintura com a partida em andamento (espectador reabre): nada anima.
+    await play(3);
+    await reopen(spec.page);
+    await spec.page.waitForSelector('.match-table.watching .velha-board, .match-list button', { timeout: 6000 }).catch(() => {});
+    await sleep(900);
+    const re = (await motionEvents(spec.page)).filter((e) => /^turno-/.test(e.moment || ''));
+    record(L('reabrir com a partida em andamento: nada anima'), re.length === 0, `${re.length} evento(s)`);
+    await spec.page.evaluate(installLibAnims);
+    if (!(await spec.page.locator('.match-table.watching').count())) {
+      await spec.page.getByRole('button', { name: 'Assistir' }).first().click().catch(() => {});
+      await spec.page.waitForSelector('.match-table.watching .velha-board', { timeout: 3000 }).catch(() => {});
+      await sleep(300);
+    }
+    // "Ver todas as mesas" e "Assistir" de novo, com a partida em andamento: nada anima (FR-008).
+    await sleep(900);
+    await clearMotionEvents(spec.page);
+    await spec.page.getByRole('button', { name: 'Ver todas as mesas' }).first().click().catch(() => {});
+    const unwatched = await spec.page.waitForSelector('.match-table.watching', { state: 'detached', timeout: 3000 }).then(
+      () => true,
+      () => false
+    );
+    await spec.page.getByRole('button', { name: 'Assistir' }).first().click().catch(() => {});
+    await spec.page.waitForSelector('.match-table.watching .velha-board', { timeout: 3000 }).catch(() => {});
+    await sleep(400);
+    const rw = (await motionEvents(spec.page)).filter((e) => /^turno-/.test(e.moment || ''));
+    const rwMarks = await spec.page.evaluate(() => [...document.querySelectorAll('.match-table.watching .velha-cell')].filter((c) => c.textContent.trim()).length);
+    record(L('"Assistir" a partida em andamento: estado atual sem turno-inicio nem turno-jogada'), unwatched && rw.length === 0 && rwMarks === 2, `${rw.length} evento(s), ${rwMarks} marcas, voltou à lista: ${unwatched}`);
+    record(L('espectador volta a assistir depois de reabrir'), (await spec.page.locator('.match-table.watching .velha-board').count()) === 1);
+
+    // Linha vencedora (3 destaques, fim ≤ 600 ms) e resultado só no vencedor.
+    await play(1);
+    await play(4);
+    const win = await play(2);
+    await sleep(500);
+    const W = win ? win.a : null;
+    const Lr = win ? win.b : null;
+    if (W) {
+      // O espectador volta à lista de mesas quando a partida termina (003, FR-002b): sem tabuleiro.
+      for (const [who, page] of [
+        ['vencedor', W.page],
+        ['perdedor', Lr.page],
+        ['host', host],
+      ]) {
+        const evs = await namedEvents(page, 'turno-linha-vencedora', 'destacar');
+        const t0 = Math.min(...evs.map((e) => e.t));
+        const end = Math.max(...evs.map((e) => e.t + (e.delay || 0) + e.duration)) - t0;
+        const wins = await page.locator('.velha-cell.win').count();
+        record(L(`turno-linha-vencedora (${who}): 3 destaques, fim ≤ 600 ms, casas win`), evs.length === 3 && end <= 600 && evs.every(withinLimit) && wins >= 3, `${evs.length} evento(s), fim ${Math.round(end)} ms, ${wins} casas`);
+      }
+      const cw = await celebrations(W.page);
+      record(L('turno-resultado: só o pulo de 560 ms no vencedor (sem confete)'), cw.length === 1 && cw[0].moment === 'turno-resultado' && cw[0].duration === 560 && (await W.page.locator('.motion-celebrate, .motion-confetti').count()) === 0, JSON.stringify(cw));
+      const none = [];
+      for (const page of [Lr.page, spec.page, host]) none.push((await celebrations(page)).length);
+      record(L('turno-resultado: perdedor, espectador e host sem celebração'), none.every((n) => n === 0), JSON.stringify(none));
+      record(L('vencedor com o mascote comemorando'), (await W.page.locator('.match-turn.won .match-win-mascot.pose-comemorando').count()) === 1);
+
+      // Revanche: fantasma do tabuleiro antigo + entrada do novo + destaque de quem começa.
+      await clearAllMotion(pages);
+      await W.page.getByRole('button', { name: /^Revanche$/ }).first().click().catch(() => {});
+      await Lr.page.getByRole('button', { name: /Aceitar revanche/ }).first().click({ timeout: 3000 }).catch(() => {});
+      await sleep(900);
+      for (const [who, page] of [
+        ['vencedor', W.page],
+        ['perdedor', Lr.page],
+      ]) {
+        const evs = await motionEvents(page, 'turno-revanche');
+        const ok = evs.some((e) => e.name === 'sair') && evs.some((e) => e.name === 'entrar') && evs.some((e) => e.name === 'destacar') && evs.every(withinLimit);
+        record(L(`turno-revanche (${who}): sair(fade) + entrar(fade) + destacar`), ok, `${evs.length}: ${[...new Set(evs.map((e) => e.name))].join(', ')}`);
+      }
+      const starter = await mover();
+      record(L('revanche: quem começa é invertido (e está em destaque)'), Boolean(starter && starter.name !== firstStarter), `${firstStarter} → ${starter ? starter.name : '—'}`);
+
+      // Empate: o tabuleiro esmaece (entrar dim) uma vez; ninguém comemora.
+      const drawSeq = [0, 4, 8, 2, 6, 3, 5, 7, 1];
+      for (const c of drawSeq.slice(0, -1)) await play(c);
+      await clearAllMotion(pages);
+      await play(drawSeq[drawSeq.length - 1]);
+      await sleep(400);
+      for (const [who, page] of [
+        ['jogador', W.page],
+        ['jogador', Lr.page],
+        ['host', host],
+      ]) {
+        const evs = await namedEvents(page, 'turno-empate', 'entrar');
+        const dim = await page.evaluate(() => {
+          const b = document.querySelector('.velha-board.is-draw');
+          return b ? Number(getComputedStyle(b).opacity) : null;
+        });
+        record(L(`turno-empate (${who}): entrar(dim) até a opacidade natural (0,6)`), evs.length === 1 && dim !== null && Math.abs(dim - 0.6) < 0.01, `${evs.length} evento(s), opacidade ${dim}`);
+        record(L(`empate sem celebração (${who})`), (await celebrations(page)).length === 0);
+      }
+    } else record(L('linha vencedora'), false, 'sem vencedor');
+
+    // Pensando (contra o computador): laço CSS dos três pontos.
+    await spec.page.getByRole('button', { name: 'Jogar contra o computador' }).first().click().catch(() => {});
+    let think = [];
+    for (let i = 0; i < 40 && !think.length; i++) {
+      if (await spec.page.locator(MINE_PLAYABLE).count()) {
+        await spec.page.locator(`${MINE_PLAYABLE} .velha-cell:not([disabled])`).first().click().catch(() => {});
+      }
+      await sleep(50);
+      think = await spec.page.evaluate(cssAnimationNames, '.match-thinking i');
+    }
+    record(L('turno-pensando: laço motion-aguardar-pensando nos pontos'), think.includes('motion-aguardar-pensando'), JSON.stringify(think));
+
+    // Encerrado pelo host no meio (aborted): ninguém comemora.
+    if (W) {
+      await W.page.getByRole('button', { name: /^Revanche$/ }).first().click().catch(() => {});
+      await Lr.page.getByRole('button', { name: /Aceitar revanche/ }).first().click({ timeout: 3000 }).catch(() => {});
+      await sleep(700);
+      await play(4);
+    }
+    await clearAllMotion(pages);
+    await endAnyGame(host);
+    await sleep(900);
+    const ab = [];
+    for (const page of pages) ab.push((await celebrations(page)).length);
+    record(L('aborted (host encerra): 0 confete e 0 pulo do mascote'), ab.every((n) => n === 0), JSON.stringify(ab));
+
+    // Abandono: o adversário sai no meio; o vencedor vê o motivo e um destaque, sem pulo.
+    await hostStartGame(host, 'Jogo da Velha');
+    await sleep(400);
+    await host.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await sleep(1000);
+    const now = [];
+    for (const p of players) if (await p.page.locator('.match-table:not(.watching) .velha-board').count()) now.push(p);
+    if (now.length === 2) {
+      seated.splice(0, seated.length, ...now);
+      const m = await play(4);
+      const stay = m ? m.a : now[0];
+      const leave = now.find((p) => p !== stay);
+      await clearAllMotion(pages);
+      await leave.page.locator('#leave').click();
+      await leave.page.locator('.confirm-actions button.danger').last().click().catch(() => {});
+      await stay.page.waitForFunction(() => /saiu da partida/.test(document.body.textContent), null, { timeout: 4000 }).catch(() => {});
+      await sleep(500);
+      const txt = await stay.page.evaluate(() => /saiu da partida/.test(document.body.textContent));
+      const hi = await namedEvents(stay.page, 'turno-resultado', 'destacar');
+      const cel = await celebrations(stay.page);
+      record(L('abandono: motivo no texto + destacar no resultado, sem pulo nem confete (FR-027)'), txt && hi.length === 1 && cel.length === 0, JSON.stringify({ txt, destacar: hi.length, comemorar: cel.length }));
+    } else record(L('abandono: nova mesa'), false, `${now.length} sentados`);
+    await endAnyGame(host).catch(() => {});
+  } finally {
+    await room.close();
+  }
+}
+
+/** Painel do host com 4 mesas: cada jogada só destaca o cartão (turno-cartao-mesa). */
+async function movimentoMesas(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento mesas ${v}: ${s}`;
+  const names = ['Ana', 'Bia', 'Caio', 'Dani', 'Edu', 'Fábio', 'Gil', 'Hugo'];
+  const room = await openRoom(browser, base, vp, `movimento mesas ${v}`, {}, names);
+  const host = room.host.page;
+  try {
+    await hostStartGame(host, 'Jogo da Velha');
+    await sleep(400);
+    await clearMotionEvents(host);
+    await host.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await sleep(1200);
+    const tables = await host.locator('.host-pane .match-table').count();
+    record(L('4 mesas no painel do host'), tables === 4, String(tables));
+    let moved = 0;
+    for (const p of room.players) {
+      const loc = p.page.locator(`${MINE_PLAYABLE} .velha-cell[data-cell="4"]:not([disabled])`);
+      if (await loc.count()) {
+        await loc.click().catch(() => {});
+        moved++;
+      }
+    }
+    await sleep(900);
+    const evs = await motionEvents(host);
+    const card = evs.filter((e) => e.moment === 'turno-cartao-mesa');
+    const other = evs.filter((e) => e.moment !== 'turno-cartao-mesa' && /^turno-/.test(e.moment || ''));
+    record(
+      L(`turno-cartao-mesa: ${moved} jogada(s) → só destacar por cartão`),
+      moved === 4 && card.length === moved && card.every((e) => e.name === 'destacar' && withinLimit(e)) && other.length === 0,
+      `${card.length} destaque(s); outros: ${[...new Set(other.map((e) => e.moment))].join(', ') || 'nenhum'}`
+    );
+    await endAnyGame(host);
+  } finally {
+    await room.close();
+  }
+}
+
+// ---------- US3 (T025): reduzir animações — o percurso sem movimento e o interruptor ----------
+
+/** Os dois caminhos do modo reduzido (FR-010/FR-011): ajuste do aparelho e opção do app. */
+const REDUZIR_MODOS = [
+  ['aparelho', { reducedMotion: 'reduce' }],
+  ['opção do app', { appReduce: true }],
+];
+
+const MOTION_NOTE_APP = 'Telas e jogos trocam na hora, sem movimento.';
+const MOTION_NOTE_OS = 'O aparelho já pede menos movimento.';
+
+/** Roda NA PÁGINA: animações em curso (CSS e biblioteca) e fantasmas na camada de saídas. */
+function stillness() {
+  const running = document
+    .getAnimations()
+    .filter((a) => a.playState === 'running')
+    .map((a) => a.id || a.animationName || a.constructor.name);
+  return { running, ghosts: document.querySelectorAll('.motion-layer > *').length };
+}
+
+/** Roda `act()`, espera 50 ms e lê o que ainda se move na página (SC-003). */
+async function quietAfter(page, act) {
+  await act();
+  await sleep(50);
+  return page.evaluate(stillness);
+}
+
+const isQuiet = (q) => Boolean(q && !q.running.length && !q.ghosts);
+const quietDetail = (q) => (q ? `${q.running.length ? `rodando: ${[...new Set(q.running)].join(', ')}` : 'nada rodando'}${q.ghosts ? ` · ${q.ghosts} fantasma(s)` : ''}` : 'sem leitura');
+
+/** Roda NA PÁGINA: estado do interruptor da seção `movimento` (null se a janela não está aberta). */
+function motionSwitchState() {
+  const input = document.getElementById('reduce-motion');
+  if (!input) return null;
+  const row = input.closest('label.switch-row');
+  const note = document.getElementById('reduce-motion-note');
+  const sections = [...document.querySelectorAll('.modal .appearance-section')].map((s) => s.dataset.section);
+  const r = row ? row.getBoundingClientRect() : null;
+  return {
+    sections,
+    inExtra: Boolean(input.closest('.appearance-extra')),
+    type: input.type,
+    role: input.getAttribute('role'),
+    checked: input.checked,
+    disabled: input.disabled,
+    describedby: input.getAttribute('aria-describedby'),
+    note: note ? note.textContent.trim() : null,
+    noteClass: note ? note.className : '',
+    label: row ? row.textContent.replace(/\s+/g, ' ').trim() : null,
+    rowH: r ? Math.round(r.height) : 0,
+    motion: document.documentElement.dataset.motion,
+    stored: (() => {
+      try {
+        return localStorage.getItem('juntaai.reduceMotion');
+      } catch {
+        return 'bloqueado';
+      }
+    })(),
+  };
+}
+
+/** Central sem movimento: etapas, seleção e listas trocam na hora; radar parado com texto. */
+async function reduzidoCentral(browser, base, vp, how, opts) {
+  const v = vpName(vp);
+  const L = (s) => `movimento reduzido (${how}) ${v}: ${s}`;
+  {
+    const { context, page } = await centralMotionPage(browser, base, `movimento reduzido central ${how} ${v}`, vp, opts);
+    try {
+      await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#create-room', { timeout: 5000 });
+      await sleep(300);
+      const attr = await page.evaluate(() => document.documentElement.dataset.motion);
+      const q0 = await page.evaluate(stillness);
+      record(L('Início: data-motion="reduce" e nada rodando (mascote na pose)'), attr === 'reduce' && isQuiet(q0), `${attr} · ${quietDetail(q0)}`);
+
+      let q = await quietAfter(page, () => page.evaluate(() => document.getElementById('create-room').click()));
+      const cr = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll('.app-game')];
+        return { view: document.body.dataset.view, cards: cards.length, faded: cards.filter((c) => Number(getComputedStyle(c).opacity) < 1).length };
+      });
+      record(L('Início → Criar: etapa e grade completas na hora, nada rodando em 50 ms'), isQuiet(q) && cr.view === 'criar' && cr.cards > 0 && cr.faded === 0, `${JSON.stringify(cr)} · ${quietDetail(q)}`);
+
+      q = await quietAfter(page, () => page.evaluate(() => document.querySelector('.app-game[aria-pressed="false"]').click()));
+      const pressed = await page.locator('.app-game[aria-pressed="true"]').count();
+      record(L('selecionar jogo: anel/selo na hora, nada rodando em 50 ms'), isQuiet(q) && pressed === 1, `${pressed} marcado(s) · ${quietDetail(q)}`);
+
+      q = await quietAfter(page, () => page.evaluate(() => document.querySelector('.screen-back').click()));
+      record(L('voltar (seta): Início na hora, nada rodando em 50 ms'), isQuiet(q) && (await view(page)) === 'inicio', `${await view(page)} · ${quietDetail(q)}`);
+
+      q = await quietAfter(page, () => page.evaluate(() => document.getElementById('join-room').click()));
+      record(L('Início → Entrar: etapa na hora, nada rodando em 50 ms'), isQuiet(q) && (await view(page)) === 'entrar', `${await view(page)} · ${quietDetail(q)}`);
+      q = await quietAfter(page, () => page.evaluate(() => history.back()));
+      record(L('voltar (histórico): Início na hora, nada rodando em 50 ms'), isQuiet(q) && (await view(page)) === 'inicio', `${await view(page)} · ${quietDetail(q)}`);
+
+      const evs = await motionEvents(page);
+      record(L('central: 0 eventos juntaai:motion'), evs.length === 0, `${evs.length} evento(s): ${[...new Set(evs.map((e) => e.moment))].join(', ')}`);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  // App simulado procurando (sem salas): radar parado + texto de status.
+  {
+    const { context, page } = await centralMotionPage(browser, base, `movimento reduzido radar ${how} ${v}`, vp, { ...opts, app: true, rooms: [] });
+    try {
+      await openJoin(page, base);
+      await sleep(400);
+      const st = await page.evaluate(() => {
+        const radar = document.querySelector('.radar');
+        const r = radar && !radar.hidden ? radar.getBoundingClientRect() : null;
+        const status = document.querySelector('.search-status');
+        return {
+          radar: Boolean(r && r.width > 0 && r.height > 0),
+          mascot: Boolean(document.querySelector('.radar .mascot.pose-procurando')),
+          status: status ? status.textContent.trim() : '',
+        };
+      });
+      const q = await page.evaluate(stillness);
+      record(L('central-radar: radar parado (sem laço) + texto de status'), st.radar && st.mascot && st.status.length > 0 && isQuiet(q), `${JSON.stringify(st)} · ${quietDetail(q)}`);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  // App simulado com salas: a lista aparece completa, sem entrada em sequência.
+  {
+    const { context, page } = await centralMotionPage(browser, base, `movimento reduzido salas ${how} ${v}`, vp, { ...opts, app: true });
+    try {
+      await openJoin(page, base);
+      await page.locator('.room-card').nth(FAKE_ROOMS.length - 1).waitFor({ timeout: 6000 }).catch(() => {});
+      await sleep(50);
+      const q = await page.evaluate(stillness);
+      const cards = await page.evaluate(() => {
+        const list = [...document.querySelectorAll('.room-card')];
+        return { n: list.length, faded: list.filter((c) => Number(getComputedStyle(c).opacity) < 1).length };
+      });
+      const evs = await motionEvents(page);
+      record(
+        L('central-lista-salas / fase: lista completa na hora, 0 eventos, nada rodando'),
+        cards.n === FAKE_ROOMS.length && cards.faded === 0 && isQuiet(q) && evs.length === 0,
+        `${JSON.stringify(cards)} · ${evs.length} evento(s) · ${quietDetail(q)}`
+      );
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+}
+
+/** Sala sem movimento: lobby, Bingo (sorteio, pronto, vitória) e Velha (jogadas, linha, resultado). */
+async function reduzidoSala(browser, base, vp, how, opts) {
+  const v = vpName(vp);
+  const L = (s) => `movimento reduzido (${how}) ${v}: ${s}`;
+  const room = await openRoom(browser, base, vp, `movimento reduzido sala ${how} ${v}`, opts);
+  const host = room.host.page;
+  const [pa, pb] = room.players.map((p) => p.page);
+  const pages = [host, pa, pb];
+  const allQuiet = async () => {
+    const out = [];
+    for (const p of pages) out.push(await p.evaluate(stillness));
+    return out;
+  };
+  try {
+    record(L('sala: 2 jogadores entraram'), room.joined.every(Boolean), JSON.stringify(room.joined));
+    await sleep(300);
+
+    // Acesso à Aparência (T028): ≥ 44 px no host e no jogador (navegador).
+    for (const [who, p] of [
+      ['host.html', host],
+      ['play.html', pa],
+    ]) {
+      const t = await targetSize(p, '#appearance', 44);
+      record(L(`#appearance com ≥ 44 px (${who})`), t.pass, t.detail);
+    }
+
+    // Lobby esperando: mascote na pose + "Aguardando…", sem laço.
+    const lobby = await pa.evaluate(() => ({
+      mascot: Boolean(document.querySelector('.mascot.pose-esperando')),
+      text: /Aguardando/.test(document.body.textContent),
+    }));
+    const ql = await pa.evaluate(stillness);
+    record(L('lobby-esperando: mascote parado + texto "Aguardando…"'), lobby.mascot && lobby.text && isQuiet(ql), `${JSON.stringify(lobby)} · ${quietDetail(ql)}`);
+
+    // Bingo com marcação automática: sorteio, pronto e vitória.
+    await hostStartGame(host, 'Bingo', async (p) => {
+      const auto = p.locator('.modal label', { hasText: 'Marcar números automaticamente' }).locator('input');
+      if (await auto.count()) await auto.check().catch(() => {});
+    });
+    await pa.waitForSelector('.bingo-player', { timeout: 5000 });
+    await pb.waitForSelector('.bingo-player', { timeout: 5000 });
+    await sleep(300);
+    const draw = host.getByRole('button', { name: /Sortear número/ });
+    let qs = [];
+    for (let i = 0; i < 2; i++) {
+      await draw.click();
+      await sleep(50);
+      qs = await allQuiet();
+    }
+    const balls = [];
+    for (const p of [host, pa]) balls.push(await p.evaluate(() => (document.querySelector('.ball-stage .ball') || {}).textContent || '').then((t) => t.replace(/\s+/g, ' ').trim()));
+    const recent = await pa.locator('.recent > *').count();
+    record(
+      L('bingo-sorteio/histórico: bola nova e histórico na hora, nada rodando em 50 ms'),
+      qs.every(isQuiet) && balls.every(Boolean) && recent > 0,
+      `bolas ${JSON.stringify(balls)}, histórico ${recent} · ${qs.map(quietDetail).join(' | ')}`
+    );
+
+    let winner = null;
+    for (let i = 0; i < 80 && !winner; i++) {
+      await draw.click().catch(() => {});
+      await sleep(60);
+      if (await pa.locator('.bingo-btn.ready').count()) winner = pa;
+      else if (await pb.locator('.bingo-btn.ready').count()) winner = pb;
+    }
+    record(L('cartela fechada (BINGO! pronto)'), Boolean(winner));
+    if (winner) {
+      const other = winner === pa ? pb : pa;
+      await sleep(100);
+      const pulse = await winner.evaluate(cssAnimationNames, '.bingo-btn.ready');
+      record(L('bingo-pronto: estado "pronto" visível, sem laço'), pulse.length === 0 && (await winner.locator('.bingo-btn.ready').count()) === 1, JSON.stringify(pulse));
+      const qw = await quietAfter(winner, () => winner.locator('.bingo-btn').click({ force: true }));
+      const cel = await winner.evaluate(() => {
+        const c = document.querySelector('.motion-celebrate');
+        return {
+          n: document.querySelectorAll('.motion-celebrate').length,
+          mascot: Boolean(c && c.querySelector('.mascot.pose-comemorando')),
+          confetti: document.querySelectorAll('.motion-confetti').length,
+        };
+      });
+      record(L('bingo-vitoria: faixa estática + mascote comemorando, sem confete nem movimento'), cel.n === 1 && cel.mascot && cel.confetti === 0 && isQuiet(qw), `${JSON.stringify(cel)} · ${quietDetail(qw)}`);
+      await sleep(250);
+      const banner = await other.evaluate(() => {
+        const b = document.querySelector('.winner-banner');
+        return Boolean(b && !b.hidden && b.textContent.trim());
+      });
+      const panel = await host.locator('section.panel.winners:not([hidden])').count();
+      const qa = await allQuiet();
+      record(L('bingo-anuncio: faixa (jogador) e painel (host) visíveis, nada rodando'), banner && panel === 1 && qa.every(isQuiet), `faixa ${banner}, painel ${panel} · ${qa.map(quietDetail).join(' | ')}`);
+      await winner.evaluate(() => document.querySelector('.motion-celebrate')?.click());
+    }
+    await endAnyGame(host);
+    await sleep(300);
+
+    // Jogo da Velha: jogadas, "Sua vez", linha vencedora e resultado.
+    await hostStartGame(host, 'Jogo da Velha');
+    await sleep(300);
+    await host.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await sleep(800);
+    const seated = [];
+    for (const p of [pa, pb]) if (await p.locator('.match-table:not(.watching) .velha-board').count()) seated.push(p);
+    record(L('Velha: uma mesa com os 2 jogadores'), seated.length === 2, `${seated.length} sentados`);
+    if (seated.length === 2) {
+      const mover = async () => {
+        for (const p of seated) if (await p.locator(MINE_PLAYABLE).count()) return p;
+        return null;
+      };
+      let last = null;
+      let moves = 0;
+      let quiet = true;
+      const qd = [];
+      for (const cell of [0, 3, 1, 4, 2]) {
+        const a = await mover();
+        if (!a) break;
+        const b = seated.find((p) => p !== a);
+        await a.locator(`${MINE_PLAYABLE} .velha-cell[data-cell="${cell}"]`).click();
+        await b.waitForFunction(hasMark, { sel: '.match-table:not(.watching)', c: cell }, { timeout: 3000 }).catch(() => {});
+        await sleep(50);
+        const q = await allQuiet();
+        if (!q.every(isQuiet)) {
+          quiet = false;
+          qd.push(`casa ${cell}: ${q.map(quietDetail).join(' | ')}`);
+        }
+        if (moves === 0) {
+          const turn = await b.evaluate(() => (document.querySelector('.match-turn') || {}).textContent || '');
+          record(L('turno-sua-vez: texto "Sua vez" na hora'), /Sua vez/i.test(turn), turn.trim());
+        }
+        moves++;
+        last = { a, b };
+      }
+      record(L('turno-jogada: marca na casa na hora, nada rodando em 50 ms (5 jogadas)'), moves === 5 && quiet, qd.join(' · ') || `${moves} jogadas`);
+      if (last) {
+        await sleep(100);
+        const W = last.a;
+        const Lr = last.b;
+        const won = await W.evaluate(() => ({
+          win: document.querySelectorAll('.velha-cell.win').length,
+          text: ((document.querySelector('.match-turn') || {}).textContent || '').trim(),
+          mascot: document.querySelectorAll('.match-turn.won .match-win-mascot.pose-comemorando').length,
+          celebrate: document.querySelectorAll('.motion-celebrate, .motion-confetti').length,
+        }));
+        record(L('turno-linha-vencedora/resultado (vencedor): casas win, texto e mascote comemorando'), won.win >= 3 && won.text.length > 0 && won.mascot === 1 && won.celebrate === 0, JSON.stringify(won));
+        for (const [who, p] of [
+          ['perdedor', Lr],
+          ['host', host],
+        ]) {
+          const n = await p.locator('.velha-cell.win').count();
+          record(L(`turno-linha-vencedora (${who}): casas win visíveis`), n >= 3, String(n));
+        }
+        const qf = await allQuiet();
+        record(L('Velha: nada rodando depois do resultado'), qf.every(isQuiet), qf.map(quietDetail).join(' | '));
+      }
+    }
+    await endAnyGame(host).catch(() => {});
+    await sleep(300);
+
+    const counts = [];
+    for (const p of pages) counts.push((await motionEvents(p)).length);
+    record(L('sala: 0 eventos juntaai:motion em host e jogadores (SC-003)'), counts.every((n) => n === 0), JSON.stringify(counts));
+
+    // Mudar a opção no jogador não derruba a conexão (só com a opção do app: no aparelho, travada).
+    if (opts.appReduce) {
+      await pa.evaluate(() => {
+        window.__semRecarregar = 1;
+      });
+      await pa.click('#appearance');
+      await pa.waitForSelector('#reduce-motion', { timeout: 3000 });
+      await pa.click('label.switch-row');
+      const offSt = await pa.evaluate(motionSwitchState);
+      await pa.click('label.switch-row');
+      const onSt = await pa.evaluate(motionSwitchState);
+      await pa.keyboard.press('Escape');
+      await sleep(300);
+      const alive = await pa.evaluate(() => ({
+        same: window.__semRecarregar === 1,
+        topbar: Boolean(document.querySelector('#topbar:not([hidden])')),
+      }));
+      const listed = await host.evaluate(() => /Ana/.test(document.body.textContent));
+      record(
+        L('jogador: interruptor desliga e liga na hora, sem recarregar nem cair da sala'),
+        offSt && !offSt.checked && offSt.motion === 'full' && onSt && onSt.checked && onSt.motion === 'reduce' && alive.same && alive.topbar && listed,
+        JSON.stringify({ off: offSt && offSt.motion, on: onSt && onSt.motion, ...alive, listed })
+      );
+    }
+  } finally {
+    await room.close();
+  }
+}
+
+/** Interruptor da folha Aparência: no meio de uma transição, ao reabrir, com o aparelho e sem armazenamento. */
+async function reduzidoInterruptor(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento reduzido interruptor ${v}: ${s}`;
+  {
+    const { context, page } = await centralMotionPage(browser, base, `movimento reduzido interruptor ${v}`, vp);
+    try {
+      await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#create-room', { timeout: 5000 });
+      await sleep(300);
+      const t = await targetSize(page, '#appearance', 44);
+      record(L('#appearance com ≥ 44 px (index.html)'), t.pass, t.detail);
+
+      await page.click('#appearance');
+      await page.waitForSelector('#reduce-motion', { timeout: 3000 });
+      const st = await page.evaluate(motionSwitchState);
+      await shot(page, `008-aparencia-movimento-${v}`);
+      record(
+        L('folha Aparência: seção movimento depois de tema, interruptor role=switch desligado'),
+        st && st.sections.join(',') === 'tema,movimento' && st.inExtra && st.type === 'checkbox' && st.role === 'switch' && !st.checked && !st.disabled && st.label === 'Reduzir animações',
+        JSON.stringify(st)
+      );
+      record(
+        L('nota ligada por aria-describedby e linha com ≥ 44 px'),
+        st && st.describedby === 'reduce-motion-note' && st.note === MOTION_NOTE_APP && /\bsmall\b/.test(st.noteClass) && /\bmuted\b/.test(st.noteClass) && st.rowH >= 44,
+        JSON.stringify({ describedby: st && st.describedby, note: st && st.note, cls: st && st.noteClass, rowH: st && st.rowH })
+      );
+
+      // Ligar no meio de uma transição (Início → Criar atrás da janela): tudo para no estado final.
+      const mid = await page.evaluate(async () => {
+        window.__semRecarregar = 1;
+        document.getElementById('create-room').click();
+        await new Promise((r) => setTimeout(r, 60));
+        const before = window.__libAnims().length;
+        document.getElementById('reduce-motion').click();
+        const after = window.__libAnims().length;
+        const cards = [...document.querySelectorAll('.app-game')];
+        return {
+          before,
+          after,
+          ghosts: document.querySelectorAll('.motion-layer > *').length,
+          view: document.body.dataset.view,
+          faded: cards.filter((c) => Number(getComputedStyle(c).opacity) < 1).length,
+          modal: Boolean(document.querySelector('.modal #reduce-motion')),
+          same: window.__semRecarregar === 1,
+        };
+      });
+      const st2 = await page.evaluate(motionSwitchState);
+      record(
+        L('ligar no meio da transição: cancela no estado final, sem recarregar nem fechar a folha'),
+        mid.before > 0 && mid.after === 0 && mid.ghosts === 0 && mid.view === 'criar' && mid.faded === 0 && mid.modal && mid.same && st2 && st2.checked && st2.motion === 'reduce' && st2.stored === '1',
+        JSON.stringify({ ...mid, motion: st2 && st2.motion, stored: st2 && st2.stored })
+      );
+      await clearMotionEvents(page);
+      await page.keyboard.press('Escape');
+      const q = await quietAfter(page, () => page.evaluate(() => document.querySelector('.screen-back').click()));
+      record(L('depois de ligar: voltar troca na hora, 0 eventos'), isQuiet(q) && (await motionEvents(page)).length === 0, quietDetail(q));
+
+      // Reabrir a página: a escolha continua (antes do primeiro quadro) e pode ser desligada.
+      await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      const early = await page.evaluate(() => document.documentElement.dataset.motion);
+      await page.waitForSelector('#create-room', { timeout: 5000 });
+      await page.click('#appearance');
+      await page.waitForSelector('#reduce-motion', { timeout: 3000 });
+      const re = await page.evaluate(motionSwitchState);
+      record(L('reabrir: data-motion="reduce" desde o início e interruptor ligado'), early === 'reduce' && re && re.checked && !re.disabled && re.note === MOTION_NOTE_APP, JSON.stringify({ early, checked: re && re.checked, disabled: re && re.disabled }));
+      await page.click('label.switch-row');
+      const off = await page.evaluate(motionSwitchState);
+      record(L('desligar: data-motion="full", chave apagada, folha aberta'), off && !off.checked && off.motion === 'full' && off.stored === null, JSON.stringify(off && { checked: off.checked, motion: off.motion, stored: off.stored }));
+      await page.keyboard.press('Escape');
+      await sleep(400);
+      await clearMotionEvents(page);
+      await page.evaluate(() => document.getElementById('create-room').click());
+      await sleep(400);
+      const back = await motionEvents(page, 'central-avancar');
+      record(L('desligado de novo: a central volta a animar'), back.length > 0, `${back.length} evento(s)`);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  // Aparelho reduzindo: interruptor ligado e travado com a nota; acompanha a mudança do ajuste.
+  {
+    const { context, page } = await centralMotionPage(browser, base, `movimento reduzido aparelho folha ${v}`, vp, { reducedMotion: 'reduce' });
+    try {
+      await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#create-room', { timeout: 5000 });
+      await page.click('#appearance');
+      await page.waitForSelector('#reduce-motion', { timeout: 3000 });
+      const st = await page.evaluate(motionSwitchState);
+      await shot(page, `008-aparencia-movimento-aparelho-${v}`);
+      record(L('aparelho reduzindo: #reduce-motion checked + disabled com a nota do aparelho'), st && st.checked && st.disabled && st.note === MOTION_NOTE_OS && st.motion === 'reduce', JSON.stringify(st && { checked: st.checked, disabled: st.disabled, note: st.note }));
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await sleep(150);
+      const freed = await page.evaluate(motionSwitchState);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await sleep(150);
+      const locked = await page.evaluate(motionSwitchState);
+      record(
+        L('folha aberta acompanha o ajuste do aparelho (onMotionChange)'),
+        freed && !freed.checked && !freed.disabled && freed.note === MOTION_NOTE_APP && freed.motion === 'full' && locked && locked.checked && locked.disabled && locked.motion === 'reduce',
+        JSON.stringify({ livre: freed && [freed.checked, freed.disabled, freed.motion], travado: locked && [locked.checked, locked.disabled, locked.motion] })
+      );
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  // localStorage que lança: a tela abre, o interruptor vale nesta página e nada quebra.
+  {
+    const { context, page } = await centralMotionPage(browser, base, `movimento reduzido sem armazenamento ${v}`, vp);
+    const errs = [];
+    page.on('pageerror', (e) => errs.push(e.message));
+    try {
+      await page.addInitScript(() => {
+        try {
+          Object.defineProperty(window, 'localStorage', {
+            configurable: true,
+            get() {
+              throw new Error('armazenamento bloqueado');
+            },
+          });
+        } catch {
+          /* ignorado */
+        }
+      });
+      await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#create-room', { timeout: 5000 });
+      const attr = await page.evaluate(() => document.documentElement.dataset.motion);
+      await page.click('#appearance');
+      await page.waitForSelector('#reduce-motion', { timeout: 3000 });
+      await page.click('label.switch-row');
+      const st = await page.evaluate(motionSwitchState);
+      // A janela abriu com o movimento ainda ligado (modal() anima, T031): conta só o que vem depois.
+      const opening = (await motionEvents(page)).map((e) => e.name);
+      await clearMotionEvents(page);
+      await page.keyboard.press('Escape');
+      // Sem armazenamento não há nome guardado: a tela continua usável (digitar o nome libera os
+      // botões) e a biblioteca não anima nesta página. (Seguir para Criar sem armazenamento é
+      // assunto da central, fora desta verificação.)
+      const q = await quietAfter(page, async () => {
+        if (await page.locator('#my-name').isVisible().catch(() => false)) await page.fill('#my-name', 'Ana');
+        await page.evaluate(async () => {
+          const m = await import('/js/motion.js');
+          m.destacar(document.getElementById('create-room'));
+        });
+      });
+      const usable = await page.evaluate(() => ({
+        create: Boolean(document.getElementById('create-room')) && !document.getElementById('create-room').disabled,
+        modal: Boolean(document.querySelector('.modal')),
+      }));
+      const after = (await motionEvents(page)).length;
+      record(
+        L('localStorage que lança: tela abre, interruptor vale na página, sem erro'),
+        attr === 'full' && st && st.checked && st.motion === 'reduce' && st.stored === 'bloqueado' && isQuiet(q) && usable.create && !usable.modal && !errs.length && after === 0,
+        JSON.stringify({ attr, motion: st && st.motion, checked: st && st.checked, stored: st && st.stored, abrir: opening, depois: after, ...usable, quiet: quietDetail(q), errs: errs.slice(0, 3) })
+      );
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+}
+
+/** US3 (T025): o percurso do catálogo nos dois modos reduzidos + o interruptor. */
+async function movimentoReduzido(browser, base, vp) {
+  for (const [how, opts] of REDUZIR_MODOS) {
+    await reduzidoCentral(browser, base, vp, how, opts);
+    await reduzidoSala(browser, base, vp, how, opts);
+  }
+  await reduzidoInterruptor(browser, base, vp);
+}
+
+// ---------- US4 (T030): lobby, avisos, status, ida/volta do jogo e reconexão sem replay ----------
+
+/** Roda NA PÁGINA: guarda em `window.__targets` cada elemento que recebe `data-moment` (alvo do momento). */
+function installMomentTargets() {
+  if (window.__targets) return;
+  window.__targets = [];
+  new MutationObserver((list) => {
+    for (const m of list) {
+      const t = m.target;
+      if (t.nodeType !== 1 || !t.dataset || !t.dataset.moment) continue;
+      window.__targets.push({
+        moment: t.dataset.moment,
+        tag: t.tagName.toLowerCase(),
+        cls: String(t.className || ''),
+        id: t.id || null,
+        key: t.dataset.key || null,
+        ghost: Boolean(t.closest('.motion-layer')),
+        inApp: Boolean(t.parentElement && t.parentElement.id === 'app'),
+      });
+    }
+  }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-moment'] });
+}
+
+/** Alvos gravados de um momento (e esvazia o registro, se `clear`). */
+async function momentTargets(page, moment, clear = false) {
+  return page.evaluate(
+    ({ moment, clear }) => {
+      const out = (window.__targets || []).filter((t) => t.moment === moment);
+      if (clear && window.__targets) window.__targets.length = 0;
+      return out;
+    },
+    { moment, clear }
+  );
+}
+
+/** Esvazia eventos e alvos gravados das páginas. */
+async function clearLobbyRecords(pages) {
+  for (const p of pages) {
+    await clearMotionEvents(p).catch(() => {});
+    await p.evaluate(() => window.__targets && (window.__targets.length = 0)).catch(() => {});
+  }
+}
+
+/** Roda NA PÁGINA: entra na sala só pela API (sem fluxo de eventos); devolve `{ pid, id, name }`. */
+async function botJoin(name) {
+  const res = await fetch('/api/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+  return res.json();
+}
+
+/** Roda NA PÁGINA: o jogador `pid` sai da sala. */
+async function botLeave(pid) {
+  await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ as: 'player', pid, scope: 'lobby', type: 'leave' }) });
+}
+
+/**
+ * Roda NA PÁGINA: a partir de agora, espera a lista `sel` chegar a `want` itens e mede quanto
+ * depois disso a última animação da biblioteca termina (FR-019). Lê com `window.__burst`.
+ */
+function watchBurst({ sel, want }) {
+  const b = (window.__burst = { t0: null, t1: null, n: 0 });
+  const deadline = performance.now() + 8000;
+  const tick = () => {
+    const now = performance.now();
+    b.n = document.querySelectorAll(sel).length;
+    if (b.t0 === null && b.n >= want) b.t0 = now;
+    if (b.t0 !== null) {
+      const running = document.getAnimations().some((a) => String(a.id).startsWith('motion:') && a.playState === 'running');
+      if (!running && !document.querySelector('.motion-layer > *')) {
+        b.t1 = now;
+        return;
+      }
+    }
+    if (now < deadline) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+/**
+ * Script de início: registra os `EventSource` da página. `window.__dropStreams()` derruba os fluxos
+ * abertos como uma queda de rede (o `setOffline` do navegador não corta um fluxo já aberto) e
+ * `window.__delayFirstState = ms` atrasa a primeira mensagem do próximo fluxo (as seguintes esperam
+ * na fila, na ordem).
+ */
+function installStreamTap() {
+  const Orig = window.EventSource;
+  if (!Orig || window.__dropStreams) return;
+  const live = new Set();
+  class Tapped extends Orig {
+    constructor(...args) {
+      super(...args);
+      live.add(this);
+      let handler = null;
+      let first = true;
+      let queue = null;
+      Object.defineProperty(this, 'onmessage', { configurable: true, get: () => handler, set: (fn) => (handler = fn) });
+      Orig.prototype.addEventListener.call(this, 'message', (e) => {
+        if (!handler) return;
+        if (queue) return queue.push(e);
+        const delay = first ? Number(window.__delayFirstState) || 0 : 0;
+        first = false;
+        if (!delay) return handler.call(this, e);
+        window.__delayFirstState = 0;
+        queue = [e];
+        setTimeout(() => {
+          const q = queue;
+          queue = null;
+          for (const m of q) if (handler) handler.call(this, m);
+        }, delay);
+      });
+    }
+    close() {
+      live.delete(this);
+      super.close();
+    }
+  }
+  window.EventSource = Tapped;
+  window.__dropStreams = () => {
+    for (const es of [...live]) {
+      live.delete(es);
+      Orig.prototype.close.call(es);
+      if (es.onerror) es.onerror(new Event('error'));
+    }
+  };
+}
+
+/** Roda NA PÁGINA: simula a página oculta (`hidden = true`) ou visível de novo (`hidden = false`). */
+function simulateHidden(hidden) {
+  if (hidden) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+  } else {
+    delete document.visibilityState;
+    delete document.hidden;
+  }
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+/** Roda NA PÁGINA: estado das animações CSS do mascote de espera (nomes e se estão pausadas). */
+function waitLoopState() {
+  const el = document.querySelector('.wait-card .mascot.pose-esperando');
+  const anims = el ? el.getAnimations().filter((a) => a.animationName) : [];
+  return { visible: document.documentElement.dataset.visible, names: anims.map((a) => a.animationName), states: anims.map((a) => a.playState) };
+}
+
+/** Roda NA PÁGINA: texto da bola atual do Bingo (cartão do jogador). */
+const ballText = () => {
+  const b = document.querySelector('.bingo-player .ball-stage .ball');
+  return b ? b.textContent.trim() : null;
+};
+
+/** Roda NA PÁGINA: marcas do tabuleiro da Velha em `sel` (string de 9 casas, "." = vazia). */
+function velhaMarks(sel) {
+  const cells = [...document.querySelectorAll(`${sel} .velha-cell`)];
+  return cells.length ? cells.map((c) => c.textContent.trim() || '.').join('') : null;
+}
+
+/** Movimento ainda rodando (biblioteca) ou fantasmas na página? */
+const busyMotion = () => document.getAnimations().some((a) => String(a.id).startsWith('motion:') && a.playState === 'running') || Boolean(document.querySelector('.motion-layer > *'));
+
+/**
+ * SC-008 num jogo: `away(page)` tira o jogador da conversa, `act()` muda o jogo enquanto isso,
+ * `back(page)` o traz de volta; depois, nenhum evento dos momentos `moments` e `same()` confirma o
+ * estado atual na tela.
+ */
+async function noReplay(L, label, page, { away, act, back, moments, same }) {
+  await away(page);
+  await act();
+  await clearLobbyRecords([page]);
+  await back(page);
+  let ok = false;
+  for (let i = 0; i < 40 && !ok; i++) {
+    ok = await same().catch(() => false);
+    if (!ok) await sleep(150);
+  }
+  await sleep(900);
+  const evs = (await motionEvents(page)).filter((e) => moments.includes(e.moment));
+  record(L(`${label}: estado atual na tela`), ok);
+  record(L(`${label}: 0 eventos ${moments.join('/')} no retorno`), evs.length === 0, `${evs.length} evento(s)${evs.length ? `: ${evs.map((e) => e.moment).join(', ')}` : ''}`);
+}
+
+/**
+ * US4: entradas e saídas no lobby (host e jogador), contador, rajada de 8 entradas (FR-019), avisos,
+ * status da conexão, ida e volta do jogo (sem celebração), laço de espera e reconexão sem replay
+ * (SC-008: rede caída, primeiro `state` atrasado e página oculta).
+ */
+async function movimentoLobby(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento lobby ${v}: ${s}`;
+  const opened = [];
+  const open = async (label, opts) => {
+    const x = await centralMotionPage(browser, base, `movimento lobby ${v} ${label}`, vp, opts);
+    await x.page.addInitScript(installStreamTap);
+    opened.push(x);
+    return x;
+  };
+  try {
+    const H = await open('host', { name: 'Hostina' });
+    const hp = H.page;
+    await TEMA_TELAS.host(hp, base);
+    await hostCleanLobby(hp);
+    await hp.evaluate(installMomentTargets);
+    await sleep(400);
+
+    // lobby-esperando (host sem jogadores): laço do mascote.
+    const hWait = await hp.evaluate(cssAnimationNames, '.wait-card .mascot.pose-esperando');
+    record(L('lobby-esperando (host sem jogadores): mascote em laço'), hWait.includes('motion-aguardar-mascote'), JSON.stringify(hWait));
+
+    // O único jogador sai (1 → 0): o nome sai em fantasma e a espera aparece.
+    const solo = await hp.evaluate(botJoin, 'Solo');
+    await hp.waitForSelector('#app ul.players > li[data-key]', { timeout: 3000 }).catch(() => {});
+    await sleep(600);
+    await clearLobbyRecords([hp]);
+    await hp.evaluate(botLeave, solo.pid);
+    await sleep(700);
+    const soloOut = await namedEvents(hp, 'lobby-sai', 'sair');
+    const soloTg = await momentTargets(hp, 'lobby-sai');
+    const empty = await hp.evaluate(() => ({
+      oculta: document.querySelector('#app ul.players').hidden,
+      espera: document.querySelectorAll('#app .wait-card').length,
+      sobras: document.querySelectorAll('.motion-layer').length,
+    }));
+    record(L('lobby-sai (host): o último jogador também sai em fantasma'), soloOut.length === 1 && soloTg.some((t) => t.ghost) && empty.oculta && empty.espera === 1 && empty.sobras === 0, `${soloOut.length} evento(s) · ${JSON.stringify(empty)}`);
+
+    // Jogador A entra: no host, o item novo entra (li[data-key]) e o contador destaca uma vez.
+    await clearLobbyRecords([hp]);
+    const A = await open('Ana', { name: 'Ana' });
+    const pa = A.page;
+    const joinedA = await playerJoin(pa, base, 'Ana');
+    await pa.evaluate(installMomentTargets);
+    await sleep(700);
+    record(L('Ana entrou'), joinedA);
+    let ev = await momentOk(hp, 'lobby-entra');
+    let tg = await momentTargets(hp, 'lobby-entra');
+    record(L('lobby-entra (host): entrar(below) no li[data-key] ≤ 300 ms'), ev.pass && ev.events.every((e) => e.name === 'entrar') && tg.length > 0 && tg.every((t) => t.tag === 'li' && t.key), `${ev.detail} · alvos ${JSON.stringify(tg.map((t) => `${t.tag}[${t.key ? 'key' : '-'}]`))}`);
+    let cnt = await namedEvents(hp, 'lobby-contador', 'destacar');
+    tg = await momentTargets(hp, 'lobby-contador');
+    record(L('lobby-contador (host): um destacar no contador'), cnt.length === 1 && cnt.every(withinLimit) && tg.every((t) => /\bcount\b/.test(t.cls)), `${cnt.length} evento(s) · ${JSON.stringify(tg.map((t) => t.cls))}`);
+    const aFirst = (await motionEvents(pa)).filter((e) => /^lobby-/.test(e.moment || ''));
+    record(L('primeira pintura do lobby do jogador: nada anima'), aFirst.length === 0, `${aFirst.length} evento(s)`);
+    const aWait = await pa.evaluate(cssAnimationNames, '.wait-card .mascot.pose-esperando');
+    record(L('lobby-esperando (jogador): mascote em laço'), aWait.includes('motion-aguardar-mascote'), JSON.stringify(aWait));
+
+    // Jogador B entra: chip novo no lobby de A e contador de A (um destacar).
+    await clearLobbyRecords([hp, pa]);
+    const B = await open('Bia', { name: 'Bia' });
+    const pb = B.page;
+    const joinedB = await playerJoin(pb, base, 'Bia');
+    await pb.evaluate(installMomentTargets);
+    await sleep(700);
+    record(L('Bia entrou'), joinedB);
+    for (const [who, page, item] of [
+      ['host', hp, 'li'],
+      ['jogador', pa, 'span'],
+    ]) {
+      ev = await momentOk(page, 'lobby-entra');
+      tg = await momentTargets(page, 'lobby-entra');
+      record(L(`lobby-entra (${who}): entrar(below) no item com data-key`), ev.pass && ev.events.every((e) => e.name === 'entrar') && tg.length > 0 && tg.every((t) => t.tag === item && t.key), `${ev.detail} · ${JSON.stringify(tg.map((t) => t.cls))}`);
+      cnt = await namedEvents(page, 'lobby-contador', 'destacar');
+      record(L(`lobby-contador (${who}): um destacar por mudança`), cnt.length === 1 && cnt.every(withinLimit), `${cnt.length} evento(s)`);
+    }
+
+    // Saída (lobby-sai): fantasma do item sai em 160 ms; contador destaca uma vez.
+    const bot = await hp.evaluate(botJoin, 'Caio');
+    await sleep(700);
+    await clearLobbyRecords([hp, pa]);
+    await hp.evaluate(botLeave, bot.pid);
+    await sleep(120);
+    const ghostNow = await hp.evaluate(() => document.querySelectorAll('.motion-layer .motion-ghost').length);
+    await sleep(600);
+    for (const [who, page] of [
+      ['host', hp],
+      ['jogador', pa],
+    ]) {
+      ev = await momentOk(page, 'lobby-sai');
+      tg = await momentTargets(page, 'lobby-sai');
+      const sairs = ev.events.filter((e) => e.name === 'sair');
+      record(L(`lobby-sai (${who}): sair(fade) 160 ms em fantasma ≤ 300 ms`), ev.pass && sairs.length === 1 && sairs[0].duration === 160 && tg.some((t) => t.ghost), `${ev.detail} · fantasma: ${tg.some((t) => t.ghost)}`);
+      cnt = await namedEvents(page, 'lobby-contador', 'destacar');
+      record(L(`lobby-sai (${who}): contador com um destacar`), cnt.length === 1, `${cnt.length}`);
+      const left = await page.evaluate(() => ({ ghosts: document.querySelectorAll('.motion-layer > *').length, caio: [...document.querySelectorAll('[data-key]')].some((n) => /Caio/.test(n.textContent)) }));
+      record(L(`lobby-sai (${who}): item fora da lista e fantasma removido`), !left.caio && left.ghosts === 0, JSON.stringify(left));
+    }
+    record(L('lobby-sai: fantasma na camada durante a saída (host)'), ghostNow >= 1, `${ghostNow}`);
+
+    // Rajada: 8 entradas em 2 s → lista completa e parada em ≤ 400 ms depois da última (FR-019).
+    const baseN = await hp.evaluate(() => document.querySelectorAll('#app ul.players > li[data-key]').length);
+    await hp.evaluate(watchBurst, { sel: '#app ul.players > li[data-key]', want: baseN + 8 });
+    await pa.evaluate(watchBurst, { sel: '.chips > .chip[data-key]', want: baseN + 8 });
+    const bots = [];
+    const t0 = Date.now();
+    for (let i = 0; i < 8; i++) {
+      bots.push(await hp.evaluate(botJoin, `Rajada ${i + 1}`));
+      if (i < 7) await sleep(240);
+    }
+    const spent = Date.now() - t0;
+    await sleep(1500);
+    for (const [who, page] of [
+      ['host', hp],
+      ['jogador', pa],
+    ]) {
+      const b = await page.evaluate(() => window.__burst);
+      const ms = b && b.t0 !== null && b.t1 !== null ? Math.round(b.t1 - b.t0) : null;
+      record(L(`rajada de 8 entradas em ${(spent / 1000).toFixed(1)} s (${who}): lista completa e parada em ≤ 400 ms`), spent <= 2000 && ms !== null && ms <= 400, `${b ? b.n : 0}/${baseN + 8} itens; parada em ${ms} ms`);
+    }
+    for (const b of bots) await hp.evaluate(botLeave, b.pid);
+    await sleep(800);
+
+    // aviso: toast() entra (entrar below 200) e sai (sair below 160), sem sobras.
+    await clearLobbyRecords([pa]);
+    await pa.evaluate(async () => {
+      const m = await import('/js/ui.js');
+      m.toast('Aviso de teste', 'info', 400);
+    });
+    await sleep(900);
+    ev = await momentOk(pa, 'aviso', 2);
+    const inn = ev.events.filter((e) => e.name === 'entrar');
+    const out = ev.events.filter((e) => e.name === 'sair');
+    tg = await momentTargets(pa, 'aviso');
+    const leftover = await pa.evaluate(() => document.querySelectorAll('.toasts > .toast, .motion-layer > *').length);
+    record(
+      L('aviso: entrar(below) 200 ms e sair(below) 160 ms no .toast, sem sobras'),
+      ev.pass && inn.length === 1 && inn[0].duration === 200 && out.length === 1 && out[0].duration === 160 && tg.every((t) => /\btoast\b/.test(t.cls)) && leftover === 0,
+      `${ev.detail} · sobras ${leftover}`
+    );
+
+    // lobby-esperando com a página oculta: laço pausado (data-visible="false") e volta ao mostrar.
+    await pa.evaluate(simulateHidden, true);
+    await sleep(100);
+    const hidden = await pa.evaluate(waitLoopState);
+    await pa.evaluate(simulateHidden, false);
+    await sleep(100);
+    const shown = await pa.evaluate(waitLoopState);
+    record(
+      L('página oculta: data-visible="false" e laço do mascote pausado; visível: volta a rodar'),
+      hidden.visible === 'false' && hidden.states.length > 0 && hidden.states.every((s) => s === 'paused') && shown.visible === 'true' && shown.states.every((s) => s === 'running'),
+      JSON.stringify({ hidden, shown })
+    );
+
+    // Reconexão pintada com a página oculta (ou ocultada antes do quadro): a volta mantém os 800 ms
+    // sem movimento. O quadro fica preso enquanto oculta, como no navegador.
+    for (const when of ['antes', 'depois']) {
+      await sleep(1000);
+      const kept = await pa.evaluate(
+        async ({ when, hide }) => {
+          const ui = await import('/js/ui.js');
+          const m = await import('/js/motion.js');
+          const setHidden = new Function(`return (${hide})`)();
+          const raf = window.requestAnimationFrame;
+          const caf = window.cancelAnimationFrame;
+          const queue = new Map();
+          let id = 0;
+          window.requestAnimationFrame = (cb) => (queue.set(++id, cb), id);
+          window.cancelAnimationFrame = (n) => queue.delete(n);
+          try {
+            const before = m.motionEnabled();
+            if (when === 'antes') setHidden(true);
+            ui.awaitFirstPaint('e2e');
+            ui.firstPaintDone('e2e');
+            if (when === 'depois') setHidden(true);
+            setHidden(false);
+            for (const cb of [...queue.values()]) cb(performance.now());
+            const back = m.motionEnabled();
+            await new Promise((r) => setTimeout(r, 900));
+            return { before, back, later: m.motionEnabled() };
+          } finally {
+            window.requestAnimationFrame = raf;
+            window.cancelAnimationFrame = caf;
+          }
+        },
+        { when, hide: simulateHidden.toString() }
+      );
+      record(L(`página oculta ${when} do estado pintado: a volta fica 800 ms sem movimento`), kept.before && !kept.back && kept.later, JSON.stringify(kept));
+    }
+
+    // status-conexao: queda e volta da rede → um destacar no #status em cada mudança (depois da
+    // suspensão de 800 ms da página que voltou a ficar visível).
+    await sleep(1000);
+    await clearLobbyRecords([pa]);
+    await A.context.setOffline(true);
+    await pa.evaluate(() => window.__dropStreams());
+    const wentOff = await pa.waitForSelector('#status[data-state="offline"]', { timeout: 8000 }).then(
+      () => true,
+      () => false
+    );
+    await sleep(400);
+    const offEv = await namedEvents(pa, 'status-conexao', 'destacar');
+    await A.context.setOffline(false);
+    const cameBack = await pa.waitForSelector('#status[data-state="online"]', { timeout: 10000 }).then(
+      () => true,
+      () => false
+    );
+    await sleep(400);
+    const allEv = await namedEvents(pa, 'status-conexao', 'destacar');
+    tg = await momentTargets(pa, 'status-conexao');
+    record(L('status-conexao: queda e volta detectadas'), wentOff && cameBack, `offline ${wentOff}, online ${cameBack}`);
+    record(L('status-conexao: um destacar no #status por mudança'), offEv.length === 1 && allEv.length === 2 && allEv.every(withinLimit) && tg.every((t) => t.id === 'status'), `${offEv.length} → ${allEv.length} · ${JSON.stringify(tg.map((t) => t.id))}`);
+
+    // ida-jogo e volta-lobby: mesma entrada no host e nos jogadores; volta sem celebração.
+    await clearLobbyRecords([hp, pa, pb]);
+    // Barra BINGO! (fixa em retrato) medida a cada quadro da entrada: não sai do rodapé.
+    await pa.evaluate(() => {
+      window.__bar = [];
+      const tick = () => {
+        const bar = document.querySelector('.claim-bar');
+        if (bar && getComputedStyle(bar).position === 'fixed' && document.querySelector('[data-moment="ida-jogo"]')) {
+          const r = bar.getBoundingClientRect();
+          window.__bar.push({ left: r.left, right: r.right, bottom: r.bottom });
+        }
+        if (window.__bar) requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    await hostStartGame(hp, 'Bingo');
+    await pa.waitForSelector('.bingo-player', { timeout: 5000 }).catch(() => {});
+    await sleep(300);
+    if (!isLS(vp)) {
+      const bar = await pa.evaluate(() => {
+        const list = window.__bar;
+        const off = list.filter((r) => Math.abs(r.bottom - window.innerHeight) > 1 || Math.abs(r.left) > 1 || Math.abs(r.right - document.documentElement.clientWidth) > 1);
+        return { quadros: list.length, fora: off.length, exemplo: off[0] || null };
+      });
+      record(L('ida-jogo: barra BINGO! fixa no rodapé durante a entrada'), bar.quadros > 0 && bar.fora === 0, JSON.stringify(bar));
+    }
+    await pa.evaluate(() => {
+      window.__bar = null;
+    });
+    for (const [who, page] of [
+      ['host', hp],
+      ['Ana', pa],
+      ['Bia', pb],
+    ]) {
+      ev = await momentOk(page, 'ida-jogo');
+      tg = await momentTargets(page, 'ida-jogo');
+      record(L(`ida-jogo (${who}): entrar(fade) 280 ms no conteúdo de #app`), ev.pass && ev.events.length === 1 && ev.events[0].name === 'entrar' && ev.events[0].duration === 280 && tg.every((t) => t.inApp), `${ev.detail} · ${JSON.stringify(tg.map((t) => t.cls || t.tag))}`);
+    }
+    await shot(pa, `008-lobby-ida-jogo-${v}`);
+    await clearLobbyRecords([hp, pa, pb]);
+    await endAnyGame(hp);
+    await pa.waitForSelector('.wait-card', { timeout: 5000 }).catch(() => {});
+    await sleep(500);
+    for (const [who, page] of [
+      ['host', hp],
+      ['Ana', pa],
+      ['Bia', pb],
+    ]) {
+      ev = await momentOk(page, 'volta-lobby');
+      tg = await momentTargets(page, 'volta-lobby');
+      const party = await celebrations(page);
+      const lobbyAnim = (await motionEvents(page)).filter((e) => e.moment === 'lobby-entra' || e.moment === 'lobby-contador');
+      record(
+        L(`volta-lobby (${who}): entrar(below) 280 ms, sem celebração e sem reanimar a lista`),
+        ev.pass && ev.events.length === 1 && ev.events[0].duration === 280 && tg.every((t) => t.inApp) && party.length === 0 && lobbyAnim.length === 0,
+        `${ev.detail} · celebrações ${party.length} · lista ${lobbyAnim.length}`
+      );
+    }
+    const hostList = await hp.evaluate(() => document.querySelectorAll('#app ul.players > li[data-key]').length);
+    const chips = await pa.evaluate(() => document.querySelectorAll('#app .chips > .chip[data-key]').length);
+    record(L('volta-lobby: listas completas no host e no jogador'), hostList === 2 && chips === 2, `host ${hostList}, jogador ${chips}`);
+
+    // SC-008 no Bingo: B fora (rede, 1º state atrasado, página oculta) enquanto o host sorteia.
+    await hostStartGame(hp, 'Bingo');
+    await pb.waitForSelector('.bingo-player', { timeout: 5000 }).catch(() => {});
+    const draw = hp.getByRole('button', { name: /Sortear número/ });
+    await draw.click();
+    await sleep(700);
+    const drawTwice = async () => {
+      await draw.click();
+      await sleep(400);
+      await draw.click();
+      await sleep(600);
+    };
+    const sameBall = async () => {
+      const [x, y] = [await pa.evaluate(ballText), await pb.evaluate(ballText)];
+      return Boolean(x) && x === y;
+    };
+    const offline = async () => {
+      await B.context.setOffline(true);
+      await pb.evaluate(() => window.__dropStreams());
+      await pb.waitForSelector('#status[data-state="offline"]', { timeout: 8000 }).catch(() => {});
+    };
+    const online = async () => {
+      await B.context.setOffline(false);
+      await pb.waitForSelector('#status[data-state="online"]', { timeout: 10000 }).catch(() => {});
+    };
+    const bingoMoments = ['bingo-sorteio', 'bingo-historico'];
+    await noReplay(L, 'SC-008 Bingo (rede caída)', pb, { away: offline, act: drawTwice, back: online, moments: bingoMoments, same: sameBall });
+
+    // Primeiro `state` depois da volta atrasado 1,5 s: a suspensão segura até ele ser pintado.
+    let delayed = 0;
+    const slow = async (route) => {
+      delayed++;
+      await sleep(1500);
+      await route.continue().catch(() => {});
+    };
+    await noReplay(L, 'SC-008 Bingo (1º state atrasado 1,5 s)', pb, {
+      away: async () => {
+        await offline();
+        await B.context.route(/\/api\/events/, slow);
+      },
+      act: drawTwice,
+      back: online,
+      moments: bingoMoments,
+      same: sameBall,
+    });
+    await B.context.unroute(/\/api\/events/, slow);
+    record(L('SC-008 Bingo: a volta passou pela rota atrasada'), delayed >= 1, `${delayed} pedido(s)`);
+
+    // Fluxo aberto (online) e o primeiro `state` só 1,5 s depois: a suspensão vale até a pintura.
+    let gap = null;
+    await noReplay(L, 'SC-008 Bingo (online antes do 1º state, +1,5 s)', pb, {
+      away: offline,
+      act: drawTwice,
+      back: async (p) => {
+        const before = await p.evaluate(ballText);
+        await p.evaluate(() => (window.__delayFirstState = 1500));
+        const t0 = Date.now();
+        await online();
+        const tOnline = Date.now() - t0;
+        await p.waitForFunction((b) => {
+          const el = document.querySelector('.bingo-player .ball-stage .ball');
+          return el && el.textContent.trim() !== b;
+        }, before, { timeout: 8000, polling: 50 }).catch(() => {});
+        gap = Date.now() - t0 - tOnline;
+      },
+      moments: bingoMoments,
+      same: sameBall,
+    });
+    record(L('SC-008 Bingo: o 1º state chegou ≥ 1 s depois do online'), gap !== null && gap >= 1000, `${gap} ms`);
+
+    await noReplay(L, 'SC-008 Bingo (página oculta → visível)', pb, {
+      away: (p) => p.evaluate(simulateHidden, true),
+      act: async () => {
+        await drawTwice();
+        const st = await pb.evaluate(() => ({ visible: document.documentElement.dataset.visible, running: document.getAnimations().filter((a) => a.playState === 'running').length }));
+        record(L('SC-008 Bingo (oculta): data-visible="false" e nada rodando enquanto oculta'), st.visible === 'false' && st.running === 0, JSON.stringify(st));
+      },
+      back: (p) => p.evaluate(simulateHidden, false),
+      moments: bingoMoments,
+      same: sameBall,
+    });
+
+    // SC-008 na Velha: três jogadores (uma mesa e quem fica de fora assiste); o espectador sai.
+    await endAnyGame(hp);
+    const C = await open('Caio', { name: 'Caio' });
+    const pc = C.page;
+    record(L('Caio entrou'), await playerJoin(pc, base, 'Caio'));
+    await hostStartGame(hp, 'Jogo da Velha');
+    await hp.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await sleep(1000);
+    const people = [
+      ['Ana', pa],
+      ['Bia', pb],
+      ['Caio', pc],
+    ];
+    const seated = [];
+    const bench = [];
+    for (const [n, p] of people) ((await p.locator('.match-table:not(.watching) .velha-board').count()) ? seated : bench).push([n, p]);
+    record(L('Velha: uma mesa e um de fora'), seated.length === 2 && bench.length === 1, `${seated.map((x) => x[0]).join(', ')}`);
+    if (seated.length === 2 && bench.length === 1) {
+      const spec = bench[0][1];
+      const specCtx = opened.find((x) => x.page === spec).context;
+      await spec.getByRole('button', { name: 'Assistir' }).first().click().catch(() => {});
+      await spec.waitForSelector('.match-table.watching .velha-board', { timeout: 3000 }).catch(() => {});
+      await sleep(400);
+      const playOne = async (cell) => {
+        for (const [, p] of seated) {
+          if (await p.locator(MINE_PLAYABLE).count()) {
+            await p.locator(`${MINE_PLAYABLE} .velha-cell[data-cell="${cell}"]`).click();
+            await sleep(500);
+            return true;
+          }
+        }
+        return false;
+      };
+      const ref = seated[0][1];
+      const sameBoard = async () => {
+        const [x, y] = [await ref.evaluate(velhaMarks, '.match-table:not(.watching)'), await spec.evaluate(velhaMarks, '.match-table.watching')];
+        return Boolean(x) && x === y && /[^.]/.test(x);
+      };
+      await noReplay(L, 'SC-008 Velha (espectador sem rede, duas jogadas)', spec, {
+        away: async () => {
+          await specCtx.setOffline(true);
+          await spec.evaluate(() => window.__dropStreams());
+          await spec.waitForSelector('#status[data-state="offline"]', { timeout: 8000 }).catch(() => {});
+        },
+        act: async () => {
+          await playOne(0);
+          await playOne(4);
+        },
+        back: async () => {
+          await specCtx.setOffline(false);
+          await spec.waitForSelector('#status[data-state="online"]', { timeout: 10000 }).catch(() => {});
+        },
+        moments: ['turno-jogada', 'turno-sua-vez', 'turno-inicio'],
+        same: sameBoard,
+      });
+      await noReplay(L, 'SC-008 Velha (espectador com a página oculta)', spec, {
+        away: (p) => p.evaluate(simulateHidden, true),
+        act: async () => {
+          await playOne(1);
+          await playOne(5);
+        },
+        back: (p) => p.evaluate(simulateHidden, false),
+        moments: ['turno-jogada', 'turno-sua-vez', 'turno-inicio'],
+        same: sameBoard,
+      });
+    }
+    await endAnyGame(hp);
+    await sleep(600);
+    record(L('sem movimento preso no fim'), !(await hp.evaluate(busyMotion)));
+  } finally {
+    for (const x of opened) await x.context.close().catch(() => {});
+  }
+}
+
+// ---------- US5 (T035): amostras da biblioteca para os jogos 009–019 (quickstart › Automático 9) ----------
+
+/**
+ * Script de início: `window.__amostra`, tabuleiro 8×8 de teste (casas de 36 px) só para a suíte.
+ * As medidas pausam a animação e a levam a um instante exato (`at`), sem depender do relógio.
+ */
+function installSamples() {
+  const CELL = 36;
+  const S = {
+    CELL,
+    lib: () => import('/js/motion.js'),
+    board() {
+      const old = document.getElementById('amostra');
+      if (old) old.remove();
+      const b = document.createElement('div');
+      b.id = 'amostra';
+      b.style.cssText = `position:fixed;left:8px;top:8px;width:${CELL * 8}px;height:${CELL * 8}px;z-index:60;display:grid;grid-template-columns:repeat(8,${CELL}px);grid-template-rows:repeat(8,${CELL}px);background:var(--card)`;
+      for (let i = 0; i < 64; i++) b.append(document.createElement('div'));
+      document.body.append(b);
+      return b;
+    },
+    piece(i, face = 'A') {
+      const p = document.createElement('div');
+      p.className = 'amostra-peca';
+      p.textContent = face;
+      p.style.cssText = `box-sizing:border-box;width:${CELL}px;height:${CELL}px;border-radius:50%;border:2px solid var(--accent);display:grid;place-items:center`;
+      document.getElementById('amostra').children[i].append(p);
+      return p;
+    },
+    rect(el) {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    },
+    anims: () => document.getAnimations().filter((a) => String(a.id).startsWith('motion:') && a.playState !== 'finished'),
+    /** Pausa tudo o que a biblioteca anima e leva ao instante `ms` (contado desde o início, com atraso). */
+    at(ms) {
+      for (const a of S.anims()) {
+        a.pause();
+        a.currentTime = ms;
+      }
+    },
+    /** Solta o que estava pausado. */
+    go() {
+      for (const a of S.anims()) a.play();
+    },
+    /** Escala X da peça (largura na tela / largura própria). */
+    sx: (el) => el.getBoundingClientRect().width / CELL,
+    ghosts: () => [...document.querySelectorAll('.motion-layer .motion-ghost')],
+  };
+  window.__amostra = S;
+}
+
+const near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
+
+/** Cada movimento da US5 com o movimento ligado: duração, sentido, estado final primeiro e capturas. */
+async function amostrasLigadas(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (t) => `movimento amostras ${v}: ${t}`;
+  const { context, page } = await motionPage(browser, base, `movimento amostras ${v}`, vp);
+  try {
+    await page.addInitScript(installSamples);
+    await page.goto(`${base}${MOVIMENTO_TEST_PAGE}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.central', { timeout: 5000 });
+    await sleep(500);
+    const one = async (name) => {
+      const evs = (await motionEvents(page)).filter((e) => e.name === name);
+      return { evs, ok: evs.length > 0 && evs.every((e) => e.category === 'game' && withinLimit(e)), total: Math.max(0, ...evs.map((e) => e.delay + e.duration)) };
+    };
+    /** Solta a animação pausada, espera o fim e confere que nada ficou para trás. */
+    const settle = () =>
+      page.evaluate(async () => {
+        const S = window.__amostra;
+        S.go();
+        await window.__h.finished;
+        return { left: S.anims().length, ghosts: S.ghosts().length, moment: document.querySelectorAll('#amostra [data-moment]').length };
+      });
+    const clean = (s) => s.left === 0 && s.ghosts === 0 && s.moment === 0;
+
+    // deslocar: 1 e 7 casas; sai de A, chega a B, tabuleiro do mesmo tamanho.
+    for (const cells of [1, 7]) {
+      await clearMotionEvents(page);
+      const r = await page.evaluate(async (cells) => {
+        const S = window.__amostra;
+        const m = await S.lib();
+        const b = S.board();
+        const p = S.piece(0);
+        const from = S.rect(p);
+        b.children[cells].append(p);
+        const to = S.rect(p);
+        const size = S.rect(b);
+        window.__h = m.deslocar(p, from, { cells });
+        S.at(0);
+        const start = S.rect(p);
+        S.at(120);
+        return { from, to, start, mid: S.rect(p), size, during: S.rect(b), scroll: [document.documentElement.scrollWidth, document.documentElement.clientWidth], inB: p.parentElement === b.children[cells] };
+      }, cells);
+      if (cells === 7) await shot(page, `008-amostra-deslocar-${v}`);
+      const end = await settle();
+      const e = await one('deslocar');
+      record(
+        L(`deslocar ${cells} casa(s): de A a B em ${Math.min(400, 180 + 40 * cells)} ms, tabuleiro sem mudar de tamanho`),
+        e.ok && e.evs.length === 1 && e.total === Math.min(400, 180 + 40 * cells) && r.inB && near(r.start.left, r.from.left) && r.mid.left > r.from.left && r.mid.left < r.to.left && JSON.stringify(r.size) === JSON.stringify(r.during) && r.scroll[0] <= r.scroll[1] && clean(end),
+        JSON.stringify({ total: e.total, from: r.from.left, start: r.start.left, mid: r.mid.left, to: r.to.left, end })
+      );
+    }
+
+    // cair: 1 e 6 linhas; desce da linha de saída até a casa, proporcional e ≤ 500 ms; assenta no fim.
+    const falls = [];
+    for (const rows of [1, 6]) {
+      await clearMotionEvents(page);
+      const r = await page.evaluate(async (rows) => {
+        const S = window.__amostra;
+        const m = await S.lib();
+        S.board();
+        const p = S.piece(rows * 8);
+        const to = S.rect(p);
+        window.__h = m.cair(p, { rows });
+        const d = window.__motion.at(-1) ? window.__motion.at(-1).duration : 0;
+        const tops = [0, 0.3, 0.6, 0.82].map((f) => {
+          S.at(d * f);
+          return S.rect(p).top;
+        });
+        S.at(d * 0.91);
+        const squash = S.rect(p).height;
+        S.at(d * 0.5);
+        return { to, tops, squash, cell: S.CELL };
+      }, rows);
+      if (rows === 6) await shot(page, `008-amostra-cair-${v}`);
+      const end = await settle();
+      const e = await one('cair');
+      falls.push(e.total);
+      const [a, b, c, d] = r.tops;
+      record(
+        L(`cair ${rows} linha(s): ${160 + 45 * rows} ms, acelera até a casa e assenta`),
+        e.ok && e.evs.length === 1 && e.total === 160 + 45 * rows && e.total <= 500 && near(a, r.to.top - rows * r.cell) && a < b && b < c && c < d && b - a < c - b && near(d, r.to.top) && near(r.squash, r.cell * 0.94, 0.5) && clean(end),
+        JSON.stringify({ total: e.total, tops: r.tops, to: r.to.top, squash: r.squash, end })
+      );
+    }
+    record(L('cair: duração proporcional à distância'), falls[1] > falls[0], falls.join(' < '));
+
+    // virar: 1 e 8 peças; face nova no DOM desde o início, a antiga só no fantasma; total ≤ 600 ms.
+    for (const n of [1, 8]) {
+      await clearMotionEvents(page);
+      const r = await page.evaluate(async (n) => {
+        const S = window.__amostra;
+        const m = await S.lib();
+        S.board();
+        const ps = Array.from({ length: n }, (_, i) => S.piece(24 + i, 'A'));
+        let calls = 0;
+        window.__h = m.virar(ps, () => {
+          calls++;
+          for (const p of ps) p.textContent = 'B';
+        });
+        const faces = ps.map((p) => p.textContent).join('');
+        const g = S.ghosts();
+        const old = g.map((x) => x.textContent).join('');
+        const inert = g.every((x) => x.hasAttribute('inert') && x.closest('.motion-layer[aria-hidden="true"]'));
+        const same = g.every((x, i) => Math.abs(x.getBoundingClientRect().left - 8 - i * S.CELL) < 1);
+        const pair = () => [S.sx(g[0]), S.sx(ps[0])];
+        const out = { calls, faces, old, inert, same };
+        if (!g.length) return out;
+        S.at(0);
+        out.t0 = pair();
+        S.at(75);
+        out.t75 = pair();
+        S.at(150);
+        out.t150 = pair();
+        S.at(225);
+        out.t225 = pair();
+        // A última da sequência ainda mostra a face antiga enquanto espera a vez.
+        if (n > 1) {
+          S.at(200);
+          out.lastWaits = [S.sx(g[n - 1]), S.sx(ps[n - 1])];
+        }
+        return out;
+      }, n);
+      if (n === 8) await shot(page, `008-amostra-virar-${v}`);
+      const end = await settle();
+      const e = await one('virar');
+      const p = (x, g, f) => Array.isArray(x) && near(x[0], g, 0.05) && near(x[1], f, 0.05);
+      record(
+        L(`virar ${n} peça(s): face nova no DOM desde o início, troca no meio, total ≤ 600 ms`),
+        e.ok &&
+          e.evs.length === n &&
+          e.evs.every((x) => x.duration === 300) &&
+          e.total <= 600 &&
+          r.calls === 1 &&
+          r.faces === 'B'.repeat(n) &&
+          r.old === 'A'.repeat(n) &&
+          r.inert &&
+          r.same &&
+          p(r.t0, 1, 0) &&
+          r.t75[0] > 0 &&
+          r.t75[0] < 1 &&
+          near(r.t75[1], 0, 0.05) &&
+          p(r.t150, 0, 0) &&
+          near(r.t225[0], 0, 0.05) &&
+          r.t225[1] > 0 &&
+          (n === 1 || p(r.lastWaits, 1, 0)) &&
+          clean(end),
+        JSON.stringify({ total: e.total, n: e.evs.length, ...r, end })
+      );
+    }
+
+    // Uma virada nova na mesma peça cancela a anterior, com o fantasma dela.
+    const again = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      S.board();
+      const p = S.piece(0, 'A');
+      m.virar(p, () => (p.textContent = 'B'));
+      const h = m.virar([p], () => (p.textContent = 'C'));
+      const out = { ghosts: S.ghosts().map((g) => g.textContent).join(''), face: p.textContent };
+      h.cancel();
+      out.after = S.ghosts().length + S.anims().length;
+      let threw = false;
+      try {
+        m.virar([p], () => {
+          throw new Error('teste');
+        });
+      } catch {
+        threw = true;
+      }
+      out.threw = threw && S.ghosts().length === 0;
+      return out;
+    });
+    record(L('virar de novo cancela a anterior; cancelar (ou erro ao aplicar a face) não deixa fantasma'), again.ghosts === 'B' && again.face === 'C' && again.after === 0 && again.threw, JSON.stringify(again));
+
+    // capturar: fora do DOM na hora; o fantasma encolhe e some.
+    await clearMotionEvents(page);
+    const cap = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      const b = S.board();
+      const p = S.piece(27);
+      const was = S.rect(p);
+      window.__h = m.capturar(p);
+      const out = { removed: !p.isConnected && !b.querySelector('.amostra-peca'), ghosts: S.ghosts().length };
+      const g = S.ghosts()[0];
+      if (!g) return out;
+      S.at(0);
+      const r = S.rect(g);
+      out.inPlace = Math.abs(r.left - was.left) < 1 && Math.abs(r.top - was.top) < 1 && Math.abs(r.width - was.width) < 1;
+      S.at(160);
+      out.mid = [S.sx(g), Number(getComputedStyle(g).opacity)];
+      return out;
+    });
+    await shot(page, `008-amostra-capturar-${v}`);
+    const capEnd = await settle();
+    const capEv = await one('capturar');
+    record(
+      L('capturar: peça fora do DOM na hora; fantasma encolhe e some em 240 ms'),
+      capEv.ok && capEv.evs.length === 1 && capEv.total === 240 && cap.removed && cap.ghosts === 1 && cap.inPlace && cap.mid[0] < 1 && cap.mid[0] > 0.6 && cap.mid[1] < 1 && clean(capEnd),
+      JSON.stringify({ total: capEv.total, ...cap, capEnd })
+    );
+
+    // rolarDado: o número do host está no DOM do primeiro ao último quadro (nenhum número falso).
+    await clearMotionEvents(page);
+    const die = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      S.board();
+      const p = S.piece(27, '5');
+      p.style.borderRadius = '6px';
+      const seen = new Set([p.textContent]);
+      const t0 = performance.now();
+      const h = m.rolarDado(p);
+      let frames = 0;
+      let turned = 0;
+      let on = true;
+      const tick = () => {
+        if (!on) return;
+        frames++;
+        seen.add(p.textContent);
+        if (getComputedStyle(p).transform !== 'none') turned++;
+        requestAnimationFrame(tick);
+      };
+      tick();
+      await h.finished;
+      on = false;
+      const ms = performance.now() - t0;
+      const out = { seen: [...seen], frames, turned, ms: Math.round(ms), still: getComputedStyle(p).transform };
+      window.__h = m.rolarDado(p);
+      S.at(140);
+      return out;
+    });
+    await shot(page, `008-amostra-rolar-dado-${v}`);
+    const dieEnd = await settle();
+    const dieEv = await one('rolar-dado');
+    record(
+      L('rolarDado: gira ≤ 600 ms e só o número do host aparece, desde o primeiro quadro'),
+      dieEv.ok && dieEv.total === 560 && die.seen.join() === '5' && die.turned > 0 && die.still === 'none' && clean(dieEnd),
+      JSON.stringify({ total: dieEv.total, ...die, dieEnd })
+    );
+
+    // revelar: o conteúdo entra no DOM na hora; o fantasma só tem o verso (FR-028).
+    await clearMotionEvents(page);
+    const rev = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      S.board();
+      const p = S.piece(27, '?');
+      window.__h = m.revelar(p, () => (p.textContent = '7'));
+      const out = { face: p.textContent, ghosts: S.ghosts().map((g) => g.textContent).join('|') };
+      S.at(60);
+      return out;
+    });
+    await shot(page, `008-amostra-revelar-${v}`);
+    const revEnd = await settle();
+    const revEv = await one('revelar');
+    record(
+      L('revelar: conteúdo no DOM desde o início, fantasma só com o verso, 300 ms'),
+      revEv.ok && revEv.evs.length === 1 && revEv.total === 300 && rev.face === '7' && rev.ghosts === '?' && clean(revEnd),
+      JSON.stringify({ total: revEv.total, ...rev, revEnd })
+    );
+
+    // contarTempo: barra contínua; cancelada, volta aos degraus e retoma do tempo restante.
+    const bar = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      const b = S.board();
+      const el = document.createElement('div');
+      el.id = 'amostra-barra';
+      el.style.cssText = 'grid-column:1 / -1;width:200px;height:12px;background:var(--accent)';
+      b.prepend(el);
+      const left0 = S.rect(el).left;
+      const w = () => el.getBoundingClientRect().width / 200;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      // Relógio do host adiantado 1 h: vale a diferença `endsAt - now`.
+      const total = 8000;
+      const t0 = Date.now();
+      const now = t0 + 3600000;
+      const h = m.contarTempo(el, { endsAt: now + 6000, total, now });
+      window.__bar = h;
+      const want = () => (6000 - (Date.now() - t0)) / total;
+      const samples = [];
+      while (Date.now() - t0 < 500) {
+        await new Promise((r) => requestAnimationFrame(r));
+        samples.push([w(), want()]);
+      }
+      const out = {
+        n: samples.length,
+        distinct: new Set(samples.map((s) => s[0].toFixed(4))).size,
+        down: samples.every((s, i) => !i || s[0] <= samples[i - 1][0] + 1e-6),
+        err: Math.max(...samples.map((s) => Math.abs(s[0] - s[1]))),
+        left: Math.abs(S.rect(el).left - left0) < 0.5,
+      };
+      m.cancelMotion(document);
+      out.step = w();
+      out.stepWant = Math.ceil((want() * total) / 1000) / 8;
+      await wait(1200);
+      out.resumed = S.anims().some((a) => a.effect.target === el);
+      out.resumedErr = Math.abs(w() - want());
+      // Reduzir ligado: degraus; desligado: contínua outra vez, do tempo restante.
+      m.setReduceMotion(true);
+      out.reduced = [S.anims().length, w(), Math.ceil((want() * total) / 1000) / 8];
+      m.setReduceMotion(false);
+      out.back = S.anims().some((a) => a.effect.target === el);
+      out.backErr = Math.abs(w() - want());
+      return out;
+    });
+    await shot(page, `008-amostra-contar-tempo-${v}`);
+    record(L('contarTempo: barra diminui contínua, da esquerda, no tempo do host'), bar.n > 5 && bar.distinct > bar.n / 2 && bar.down && bar.err < 0.02 && bar.left, JSON.stringify(bar));
+    record(L('contarTempo cancelada: degrau de 1 s (nunca vazia) e retoma do tempo restante'), near(bar.step, bar.stepWant, 0.01) && bar.resumed && bar.resumedErr < 0.02, JSON.stringify(bar));
+    record(L('contarTempo com reduzir ligado e desligado: degrau, depois contínua'), bar.reduced[0] === 0 && near(bar.reduced[1], bar.reduced[2], 0.01) && bar.back && bar.backErr < 0.02, JSON.stringify(bar));
+
+    const ends = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      const el = document.getElementById('amostra-barra');
+      const w = () => el.getBoundingClientRect().width / 200;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      window.__bar.stop();
+      const a = w();
+      await wait(1150);
+      const out = { held: a > 0 && a === w(), running: S.anims().length };
+      m.contarTempo(el, { endsAt: Date.now() + 300, total: 1000 });
+      const seen = [];
+      const t0 = Date.now();
+      while (Date.now() - t0 < 600) {
+        await new Promise((r) => requestAnimationFrame(r));
+        seen.push(w());
+      }
+      out.end = seen.at(-1);
+      out.max = Math.max(...seen);
+      out.runningEnd = S.anims().length;
+      return out;
+    });
+    record(L('contarTempo: stop() para onde está; no fim fica vazia, sem voltar'), ends.held && ends.running === 0 && ends.end === 0 && ends.max <= 0.32 && ends.runningEnd === 0, JSON.stringify(ends));
+
+    // Tema trocado no meio de destacar: o cartão passa às cores do tema novo sem parar o movimento. O
+    // anel usa uma cor da marca, igual nos dois temas; trocar o token no meio prova que ele o segue.
+    const tone = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      const t = await import('/js/theme.js');
+      t.setPreference('dark');
+      const card = document.createElement('div');
+      card.className = 'match-table';
+      card.textContent = 'mesa';
+      card.style.cssText = 'position:fixed;left:8px;top:8px;width:200px;height:80px;z-index:61';
+      document.body.append(card);
+      const ref = document.createElement('i');
+      ref.style.color = 'var(--motion-ring)';
+      document.body.append(ref);
+      const ring = () => getComputedStyle(card, '::after').borderTopColor;
+      const token = () => getComputedStyle(ref).color;
+      const face = () => `${getComputedStyle(card).color} ${getComputedStyle(card).backgroundColor}`;
+      window.__h = m.destacar(card);
+      S.at(140);
+      const out = { dark: [ring(), token(), face()] };
+      t.setPreference('light');
+      out.light = [ring(), token(), face()];
+      document.documentElement.style.setProperty('--motion-ring', 'var(--ok)');
+      out.swapped = [ring(), token()];
+      document.documentElement.style.removeProperty('--motion-ring');
+      out.running = S.anims().length;
+      out.opacity = Number(getComputedStyle(card, '::after').opacity);
+      return out;
+    });
+    await shot(page, `008-amostra-destacar-tema-${v}`);
+    record(
+      L('tema trocado no meio de destacar usa a cor nova'),
+      tone.dark[0] === tone.dark[1] && tone.light[0] === tone.light[1] && tone.dark[2] !== tone.light[2] && tone.swapped[0] === tone.swapped[1] && tone.swapped[0] !== tone.light[0] && tone.running === 2 && tone.opacity > 0,
+      JSON.stringify(tone)
+    );
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+/** Os mesmos movimentos com reduzir ligado: nada roda, estado final na hora; a barra anda em degraus. */
+async function amostrasReduzidas(browser, base, vp, how, opts) {
+  const v = vpName(vp);
+  const L = (t) => `movimento amostras reduzido (${how}) ${v}: ${t}`;
+  const { context, page } = await motionPage(browser, base, `movimento amostras reduzido ${how} ${v}`, vp, opts);
+  try {
+    await page.addInitScript(installSamples);
+    await page.goto(`${base}${MOVIMENTO_TEST_PAGE}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.central', { timeout: 5000 });
+    const r = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      const b = S.board();
+      const slid = S.piece(0);
+      const from = S.rect(slid);
+      b.children[7].append(slid);
+      const fell = S.piece(48);
+      const flipped = Array.from({ length: 8 }, (_, i) => S.piece(24 + i, 'A'));
+      const taken = S.piece(16);
+      const die = S.piece(17, '5');
+      const card = S.piece(18, '?');
+      let faces = 0;
+      const all = [
+        m.deslocar(slid, from, { cells: 7 }),
+        m.cair(fell, { rows: 6 }),
+        m.virar(flipped, () => {
+          faces++;
+          for (const p of flipped) p.textContent = 'B';
+        }),
+        m.capturar(taken),
+        m.rolarDado(die),
+        m.revelar(card, () => (card.textContent = '7')),
+      ];
+      const out = {
+        running: document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.id || a.animationName),
+        ghosts: S.ghosts().length,
+        faces,
+        text: [flipped.map((p) => p.textContent).join(''), die.textContent, card.textContent].join(','),
+        gone: !taken.isConnected,
+        natural: [slid, fell, die, card, ...flipped].every((p) => {
+          const c = getComputedStyle(p);
+          const a = S.rect(p);
+          const q = S.rect(p.parentElement);
+          return c.transform === 'none' && c.opacity === '1' && Math.abs(a.left - q.left) < 1 && Math.abs(a.top - q.top) < 1;
+        }),
+      };
+      await Promise.all(all.map((h) => h.finished));
+      return out;
+    });
+    await shot(page, `008-amostra-reduzido-${how === 'aparelho' ? 'aparelho' : 'app'}-${v}`);
+    const bar = await page.evaluate(async () => {
+      const S = window.__amostra;
+      const m = await S.lib();
+      const el = document.createElement('div');
+      el.style.cssText = 'grid-column:1 / -1;width:200px;height:12px;background:var(--accent)';
+      S.board().prepend(el);
+      const t0 = Date.now();
+      const h = m.contarTempo(el, { endsAt: t0 + 2500, total: 5000 });
+      const changes = [];
+      while (Date.now() - t0 < 2800) {
+        const w = Math.round((el.getBoundingClientRect().width / 200) * 100) / 100;
+        if (!changes.length || changes.at(-1)[0] !== w) changes.push([w, Date.now() - t0]);
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      h.stop();
+      return { changes, running: S.anims().length };
+    });
+    const evs = await motionEvents(page);
+    record(
+      L('nada roda e o estado final está visível'),
+      !r.running.length && r.ghosts === 0 && r.faces === 1 && r.text === 'BBBBBBBB,5,7' && r.gone && r.natural && !evs.length,
+      JSON.stringify({ ...r, events: evs.length })
+    );
+    // 2,5 s de 5 s: "3 s" → "2 s" → "1 s" → vazia só no fim.
+    const wantAt = [0, 500, 1500, 2500];
+    record(
+      L('contarTempo em degraus de 1 s, vazia só no fim'),
+      bar.running === 0 && bar.changes.map((c) => c[0]).join() === '0.6,0.4,0.2,0' && bar.changes.every((c, i) => c[1] >= wantAt[i] - 5 && c[1] < wantAt[i] + 250),
+      JSON.stringify(bar)
+    );
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+async function movimentoAmostras(browser, base, vp) {
+  await amostrasLigadas(browser, base, vp);
+  for (const [how, opts] of REDUZIR_MODOS) await amostrasReduzidas(browser, base, vp, how, opts);
+}
+
+// ---------- T039: quadros (indicativo de SC-006) ----------
+
+/** CPU da página medida: 4× mais lenta (CDP), para lembrar um Android intermediário. */
+const QUADROS_CPU = 4;
+const QUADROS_MIN_FPS = 55;
+const QUADROS_MAX_MS = 100;
+
+/** Roda NA PÁGINA: guarda o instante de cada quadro em \`window.__frames\`. */
+function installFrameMeter() {
+  if (window.__frames) return;
+  window.__frames = [];
+  const tick = (t) => {
+    window.__frames.push(t);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+/**
+ * Roda NA PÁGINA: intervalos entre quadros enquanto os movimentos de \`moments\` rodaram, do quadro em
+ * que a troca foi pintada (inclui o trabalho de montar a tela) até o fim do último.
+ */
+function framesDuring(moments) {
+  const evs = (window.__motion || []).filter((e) => moments.includes(e.moment));
+  if (!evs.length) return [];
+  const from = Math.min(...evs.map((e) => e.t));
+  const to = Math.max(...evs.map((e) => e.t + (e.delay || 0) + e.duration));
+  const f = window.__frames;
+  const out = [];
+  for (let i = 1; i < f.length; i++) if (f[i] > from && f[i - 1] < to) out.push(f[i] - f[i - 1]);
+  return out;
+}
+
+/**
+ * Central (avançar/voltar), sorteio do Bingo, jogada e linha vencedora do Jogo da Velha com a CPU
+ * desacelerada: média ≥ 55 quadros/s e nenhum intervalo > 100 ms. Cada momento é repetido e a média
+ * vale para o conjunto (uma transição de 280 ms tem só ~17 quadros).
+ */
+async function movimentoQuadros(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento quadros ${v} (CPU ${QUADROS_CPU}×): ${s}`;
+  const samples = new Map();
+  const slow = async ({ context, page }) => {
+    await page.evaluate(installFrameMeter);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: QUADROS_CPU });
+    return () => cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
+  };
+  const take = async (what, page, moments) => {
+    const list = await page.evaluate(framesDuring, moments);
+    samples.set(what, [...(samples.get(what) || []), list]);
+  };
+  const report = (what, want) => {
+    const runs = (samples.get(what) || []).filter((r) => r.length);
+    const all = runs.flat();
+    const fps = all.length ? (1000 * all.length) / all.reduce((a, b) => a + b, 0) : 0;
+    const max = all.length ? Math.max(...all) : Infinity;
+    record(
+      L(`${what}: média ≥ ${QUADROS_MIN_FPS} quadros/s, nenhum intervalo > ${QUADROS_MAX_MS} ms`),
+      runs.length >= want && fps >= QUADROS_MIN_FPS && max <= QUADROS_MAX_MS,
+      `${fps.toFixed(1)} quadros/s, maior intervalo ${max.toFixed(1)} ms, ${all.length} quadros em ${runs.length} amostra(s)`
+    );
+  };
+
+  const central = await motionPage(browser, base, `movimento quadros central ${v}`, vp);
+  try {
+    const { page } = central;
+    await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#create-room', { timeout: 5000 });
+    await slow(central);
+    await sleep(800);
+    for (let i = 0; i < 4; i++) {
+      for (const [what, moments, act] of [
+        ['avançar', ['central-avancar', 'central-lista-jogos'], () => document.getElementById('create-room').click()],
+        ['voltar', ['central-voltar'], () => history.back()],
+      ]) {
+        await clearMotionEvents(page);
+        await page.evaluate(act);
+        await sleep(800);
+        await take(what, page, moments);
+      }
+    }
+    report('avançar', 4);
+    report('voltar', 4);
+  } finally {
+    await central.context.close().catch(() => {});
+  }
+
+  const room = await openRoom(browser, base, vp, `movimento quadros sala ${v}`);
+  const host = room.host.page;
+  const pages = room.players.map((p) => p.page);
+  try {
+    // Uma página lenta por vez: o que se mede é o aparelho, não o computador com 3 telas lentas.
+    await hostStartGame(host, 'Bingo');
+    await pages[0].waitForSelector('.bingo-player', { timeout: 5000 });
+    const draw = host.getByRole('button', { name: /Sortear número/ });
+    await draw.click();
+    await sleep(700);
+    for (const [who, x] of [
+      ['host', room.host],
+      ['jogador', room.players[0]],
+    ]) {
+      const restore = await slow(x);
+      await sleep(500);
+      for (let i = 0; i < 4; i++) {
+        await clearMotionEvents(x.page);
+        await draw.click();
+        await sleep(900);
+        await take(`sorteio do Bingo (${who})`, x.page, ['bingo-sorteio', 'bingo-historico']);
+      }
+      await restore();
+      report(`sorteio do Bingo (${who})`, 4);
+    }
+    await endAnyGame(host);
+
+    await slow(room.players[0]);
+    for (let round = 0; round < 3; round++) {
+      await hostStartGame(host, 'Jogo da Velha');
+      await host.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+      await pages[0].waitForSelector('.velha-board', { timeout: 5000 });
+      await sleep(900);
+      for (const cell of [0, 3, 1, 4, 2]) {
+        await clearMotionEvents(pages[0]);
+        for (const p of pages) {
+          const c = p.locator(`${MINE_PLAYABLE} .velha-cell[data-cell="${cell}"]`);
+          if (!(await c.count())) continue;
+          await c.click();
+          break;
+        }
+        await sleep(1000);
+        if (cell === 2) await take('linha vencedora', pages[0], ['turno-jogada', 'turno-linha-vencedora']);
+        else await take('jogada', pages[0], ['turno-jogada', 'turno-sua-vez']);
+      }
+      await endAnyGame(host);
+    }
+    report('jogada', 12);
+    report('linha vencedora', 3);
+  } finally {
+    await room.close();
+  }
+}
+
+/** "Reduzir animações" ligada na central chega à sala (outra origem no app) em `#motion=reduce`. */
+async function movimentoEntrarReduzido(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento entrar reduzido ${v}: ${s}`;
+  const read = (page) => page.evaluate(() => ({ motion: document.documentElement.dataset.motion, key: localStorage.getItem('juntaai.reduceMotion'), url: location.search + location.hash }));
+  const { context, page } = await motionPage(browser, base, `movimento entrar reduzido ${v}`, vp, {});
+  try {
+    await page.goto(`${base}/?app=1#motion=reduce`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('form input', { timeout: 5000 });
+    const s = await read(page);
+    const pref = await page.evaluate(async () => (await import('/js/motion.js')).reduceMotionPref().app);
+    record(L('#motion=reduce vale, fica gravado e sai da URL'), s.motion === 'reduce' && s.key === '1' && s.url === '' && pref, JSON.stringify({ ...s, pref }));
+    await page.evaluate(async () => (await import('/js/motion.js')).setReduceMotion(false));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('form input', { timeout: 5000 });
+    const off = await read(page);
+    record(L('desligada na sala: recarregar não religa'), off.motion === 'full' && off.key === null, JSON.stringify(off));
+  } finally {
+    await context.close().catch(() => {});
+  }
+  // Central do app: tocar numa sala leva a opção ligada.
+  const app = await motionPage(browser, base, `movimento entrar app ${v}`, vp, { app: true, appReduce: true });
+  try {
+    await openJoin(app.page, base);
+    await app.page.locator('.room-card', { hasText: /lobby|em andamento/ }).first().waitFor({ timeout: 6000 });
+    const went = app.page.waitForRequest((r) => r.isNavigationRequest() && /[?&]app=1/.test(r.url()), { timeout: 5000 }).catch(() => null);
+    await app.context.route(/[?&]app=1/, (route) => route.fulfill({ contentType: 'text/html', body: '<title>sala</title>' }));
+    await app.page.locator('.room-card', { hasText: /lobby|em andamento/ }).first().click();
+    const req = await went;
+    await app.page.waitForURL(/[?&]app=1/, { timeout: 5000 }).catch(() => {});
+    record(L('tocar numa sala no app: URL com #motion=reduce, fora do que vai para a rede'), /#motion=reduce$/.test(app.page.url()) && Boolean(req) && !/motion/.test(new URL(req.url()).search), new URL(app.page.url()).hash);
+  } finally {
+    await app.context.close().catch(() => {});
+  }
+}
+
+/** Host em "Jogar também" que faz BINGO!: uma celebração no próprio aparelho, que fecha em 3 s. */
+async function movimentoHostVence(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `movimento host vence ${v}: ${s}`;
+  const room = await openRoom(browser, base, vp, `movimento host vence ${v}`, {}, []);
+  const host = room.host.page;
+  try {
+    await host.getByRole('button', { name: 'Jogar também' }).first().click();
+    await host.locator('.modal form input').first().fill('Hostina');
+    await host.getByRole('button', { name: 'Entrar no jogo' }).click();
+    await host.waitForSelector('.modal-overlay', { state: 'detached', timeout: 4000 }); // janela e fantasma dela
+    await hostStartGame(host, 'Bingo', async (p) => {
+      const auto = p.locator('.modal label', { hasText: 'Marcar números automaticamente' }).locator('input');
+      if (await auto.count()) await auto.check().catch(() => {});
+    });
+    // Cliques pelo DOM: em tela estreita o painel e a jogada ficam em abas.
+    let ready = false;
+    for (let i = 0; i < 80 && !ready; i++) {
+      await host.evaluate(() => document.querySelector('.draw-panel button.primary').click());
+      await sleep(90);
+      ready = (await host.locator('.host-play-pane .bingo-btn.ready').count()) > 0;
+    }
+    await host.evaluate(() => document.querySelector('.host-play-pane .bingo-btn').click());
+    await host.waitForSelector('body > .motion-celebrate', { timeout: 3000 }).catch(() => {});
+    const n = await host.locator('.motion-celebrate').count();
+    await host.waitForSelector('.motion-celebrate', { state: 'detached', timeout: 3300 }).catch(() => {});
+    const after = await host.locator('.motion-celebrate').count();
+    record(L('uma celebração no body, fechada em ≤ 3 s'), ready && n === 1 && after === 0 && (await namedEvents(host, 'bingo-vitoria', 'comemorar')).length > 0, JSON.stringify({ ready, n, after }));
+    await endAnyGame(host);
+    await hostCleanLobby(host);
+  } finally {
+    await room.close();
+  }
+}
+
+/** Passos da suíte `movimento` (as histórias acrescentam os seus). */
+const MOVIMENTO_PASSOS = [movimentoBiblioteca, movimentoSala, movimentoCentral, movimentoCentralApp, movimentoBingo, movimentoHostVence, movimentoVelha, movimentoMesas, movimentoEntrarReduzido, movimentoReduzido, movimentoLobby, movimentoAmostras, movimentoQuadros];
+
+async function movimento(browser, base) {
+  const list = arg('vp') ? viewports : MOVIMENTO_VIEWPORTS;
+  const passos = arg('passos') ? new Set(String(arg('passos')).split(',').map((x) => x.trim())) : null;
+  for (const vp of list) {
+    for (const step of MOVIMENTO_PASSOS) {
+      if (passos && !passos.has(step.name)) continue;
+      try {
+        await step(browser, base, vp);
+      } catch (err) {
+        record(`movimento ${step.name} ${vpName(vp)}: execução`, false, err.message.split('\n')[0]);
+      }
+    }
+  }
+}
+
+suites.movimento = movimento;
+
+/** Catálogo de momentos (para os passos das histórias): `MOMENTS` de motion-core.js. */
+export { MOMENTS };
+
 // ---------- execução ----------
 
 /** Suítes que rodam uma vez só (viewport próprio). */
-const ONCE = new Set(['catalog', 'history', 'rotation', 'polimento', 'tema']);
+const ONCE = new Set(['catalog', 'history', 'rotation', 'polimento', 'tema', 'movimento']);
 
 async function main() {
   const watchdog = setTimeout(() => {
@@ -3663,8 +6721,8 @@ async function main() {
     for (const suite of SUITES) {
       if (!only.has(suite)) continue;
       const list = ONCE.has(suite) ? [null] : viewports;
-      // As suítes anteriores à 007 rodam em cada tema de `--temas`; a `tema` cuida do próprio tema.
-      const themes = suite === 'tema' ? [null] : RUN_THEMES;
+      // As suítes anteriores à 007 rodam em cada tema de `--temas`; `tema` e `movimento` cuidam do próprio tema.
+      const themes = suite === 'tema' || suite === 'movimento' ? [null] : RUN_THEMES;
       for (const theme of themes) {
         RUN_THEME = theme;
         if (theme) console.log(`\n== ${suite} · juntaai.theme = '${theme}' ==`);

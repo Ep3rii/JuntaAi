@@ -10,12 +10,23 @@
 //   }
 //
 // `createBoard()` devolve `{ el, update(table, opts), destroy?() }`. Em `update`, `opts` traz
-// `{ mySeat, canMove, play(move) }`: `play` envia a jogada e devolve uma Promise que rejeita em
-// caso de erro (o aviso já foi mostrado); o tabuleiro pode marcar a jogada antes (otimista) e
-// desfazer na rejeição. `update` é chamado de novo a cada visão nova.
+// `{ mySeat, canMove, play(move), manyTables }`: `play` envia a jogada e devolve uma Promise que
+// rejeita em caso de erro (o aviso já foi mostrado); o tabuleiro pode marcar a jogada antes
+// (otimista) e desfazer na rejeição. `update` é chamado de novo a cada visão nova. `manyTables`
+// (painel do host com 2 ou mais mesas): o tabuleiro não anima; só o cartão da mesa se destaca.
+//
+// Movimento (008, specs/008-animacoes/contracts/motion-ui.md › Partidas por turnos): início da
+// partida, "Sua vez", resultado, revanche e destaque do cartão no painel do host, sempre pela
+// diferença em relação à última pintura de cada cartão (linha de base por cartão; a primeira
+// pintura da página não anima, FR-008).
 import { h, fill, toast as localToast, vibrate as localVibrate, confirmDialog, avatar, modal } from './ui.js';
-import { icon, mascot } from './icons.js';
+import { icon, mascot, preloadMascot } from './icons.js';
 import { pickerField, getPicker } from './picker.js';
+import { entrar, sair, destacar, comemorar, cancelMotion } from './motion.js';
+
+/** Motivos de fim com vitória "normal" para a celebração (FR-027: abandono e ausência não pulam). */
+const QUIET_WIN = new Set(['abandono', 'claimed']);
+const NO_WIN = new Set(['draw', 'aborted']);
 
 export const MODE_CHOICES = [
   { value: 'tables', label: 'Mesas simultâneas', description: 'O sorteio forma as duplas e todas as mesas jogam ao mesmo tempo.' },
@@ -150,16 +161,16 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
   if (typeof createBoard !== 'function') throw new Error('createMatchUI: createBoard é obrigatório.');
   const isHost = api.role === 'host';
   const embedded = Boolean(api.embedded);
+  preloadMascot('comemorando');
   const toast = (msg, level) => (api.toast ? api.toast(msg, level) : localToast(msg, level));
-  const vibrate = (p) => {
-    // Sem toque prévio na página, o navegador bloqueia a vibração (e reclama no console).
-    if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
-    if (api.vibrate) api.vibrate(p);
-    else localVibrate(p);
-  };
+  const vibrate = (p) => (api.vibrate ? api.vibrate(p) : localVibrate(p));
 
   let view = null;
   let disposed = false;
+  /** A página já pintou uma visão? Antes disso nada anima (FR-008). */
+  let painted = false;
+  /** Fase e partida (`matchKey`) de cada mesa na visão anterior, com ou sem cartão na tela. */
+  let seen = new Map();
   /** Cartões de mesa já montados, por chave (preservam o tabuleiro e o foco entre visões). */
   const cards = new Map();
 
@@ -530,7 +541,8 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
     const el = h('article.match-table', { dataset: { key } }, h('div.match-table-head', null, title, meta), seatsEl, turnEl, boardHolder, actionsEl);
     const board = createBoard();
     boardHolder.append(board.el);
-    return { key, el, title, meta, seatsEl, turnEl, actionsEl, board, sig: '' };
+    // `base`: linha de base do movimento deste cartão (mesa, fase e tabuleiro da última pintura).
+    return { key, el, title, meta, seatsEl, turnEl, boardHolder, actionsEl, board, sig: '', seatsSig: '', base: null };
   }
 
   function cardFor(key) {
@@ -550,6 +562,7 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
         continue;
       }
       if (c.board.destroy) c.board.destroy();
+      cancelMotion(c.el);
       c.el.remove();
       cards.delete(key);
     }
@@ -577,10 +590,14 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
     );
   }
 
+  /** Fase de uma mesa para o movimento: sem tabuleiro, jogando ou terminada. */
+  const phaseOf = (t) => (!t.board ? 'wait' : t.outcome ? 'over' : 'play');
+
   /**
    * Atualiza um cartão. `role`: 'mine' (o jogador está sentado), 'watch' (espectador) ou 'host'.
+   * `manyTables`: painel do host com 2 ou mais mesas (só o cartão se destaca a cada jogada).
    */
-  function renderCard(card, table, label, role) {
+  function renderCard(card, table, label, role, { manyTables = false } = {}) {
     const mySeat = role === 'mine' ? mySeatAt(table) : null;
     card.title.textContent = label;
     const metaParts = [];
@@ -592,7 +609,35 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
     card.el.classList.toggle('cpu-thinking', inProgress(table) && Boolean(table.seats[table.turn] && table.seats[table.turn].cpuLevel));
     const myTurn = mySeat !== null && inProgress(table) && table.turn === mySeat;
     card.el.classList.toggle('my-turn', myTurn);
-    fill(card.seatsEl, table.seats.map((s, i) => [i ? h('span.match-vs', null, '×') : null, seatChip(table, s, mySeat)]));
+    // Só redesenha os assentos quando mudam (um destaque em curso não é cortado por outra visão).
+    const seatsSig = JSON.stringify([
+      table.turn,
+      inProgress(table),
+      table.outcome ? table.outcome.winner : null,
+      mySeat,
+      table.seats.map((s) => [s.label, s.name, s.cpuLevel, s.connected]),
+    ]);
+    if (card.seatsSig !== seatsSig) {
+      card.seatsSig = seatsSig;
+      fill(card.seatsEl, table.seats.map((s, i) => [i ? h('span.match-vs', null, '×') : null, seatChip(table, s, mySeat)]));
+    }
+
+    // Linha de base do movimento: o que este cartão mostrou na última pintura.
+    const prev = card.base && card.base.table === table.id ? card.base : null;
+    const phase = phaseOf(table);
+    const boardSig = table.board ? JSON.stringify(table.board) : '';
+    const animate = painted && !disposed;
+    // Cartão novo de uma partida que já corria na visão anterior ("Assistir", trocar de mesa): mostra o
+    // estado atual sem movimento (FR-008). Só partida nova (ou a mesa com outros jogadores) é início.
+    const before = seen.get(table.id);
+    const ongoing = Boolean(before) && before.phase === 'play' && before.key === matchKey(table);
+    const starting = animate && !manyTables && phase === 'play' && (prev ? prev.phase === 'wait' : !ongoing);
+    const rematch = animate && !manyTables && phase === 'play' && prev && prev.phase === 'over';
+    const finishedNow = animate && prev && prev.phase === 'play' && phase === 'over';
+    const moved = animate && manyTables && prev && prev.boardSig && boardSig && prev.boardSig !== boardSig;
+    card.base = { table: table.id, phase, boardSig };
+    // Revanche: o tabuleiro antigo sai como fantasma antes de o novo ser pintado.
+    if (rematch) sair(card.boardHolder, { to: 'fade', keep: true, moment: 'turno-revanche' });
 
     let turn = table.outcome ? outcomeText(table, mySeat, texts) : turnText(table, mySeat);
     if (role === 'mine' && inProgress(table)) {
@@ -621,10 +666,33 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
       mySeat,
       canMove,
       play: (move) => send('move', { table: table.id, move }),
+      manyTables,
     });
 
     fill(card.actionsEl, cardActions(table, role, mySeat));
     card.actionsEl.hidden = !card.actionsEl.firstChild;
+
+    // Movimento depois do estado final (texto, assentos e tabuleiro já pintados).
+    const turnSeat = () => card.seatsEl.querySelector('.match-seat.turn');
+    if (starting) {
+      entrar(card.boardHolder, { from: 'fade', moment: 'turno-inicio' });
+      destacar(turnSeat(), { moment: 'turno-inicio' });
+    } else if (rematch) {
+      entrar(card.boardHolder, { from: 'fade', moment: 'turno-revanche' });
+      destacar(turnSeat(), { moment: 'turno-revanche' });
+    }
+    if (finishedNow && iWon) {
+      const reason = table.outcome.reason;
+      if (QUIET_WIN.has(reason)) {
+        // Vitória por abandono/ausência: o motivo no texto e um destaque, mascote parado (FR-027).
+        destacar(card.turnEl, { moment: 'turno-resultado' });
+      } else if (!NO_WIN.has(reason) && card.winMascot) {
+        // Vitória normal ou por desistência: só o pulo do mascote que já está na tela.
+        const img = card.winMascot.querySelector('.match-win-mascot') || card.winMascot;
+        comemorar({ mascotEl: img, confetti: false, moment: 'turno-resultado' });
+      }
+    }
+    if (moved) destacar(card.el, { moment: 'turno-cartao-mesa' });
   }
 
   function cardActions(table, role, mySeat) {
@@ -851,9 +919,11 @@ ${parts.join(' · ')}`;
   function renderHost(labels) {
     renderControls();
     noticeEl.hidden = true;
+    // Várias mesas no painel: cada jogada só destaca o cartão da mesa (turno-cartao-mesa).
+    const manyTables = view.tables.length >= 2;
     const list = view.tables.map((t) => {
       const c = cardFor(`host:${t.id}`);
-      renderCard(c, t, labels.get(t.id), 'host');
+      renderCard(c, t, labels.get(t.id), 'host', { manyTables });
       return c.el;
     });
     if (!list.length) {
@@ -962,14 +1032,20 @@ ${parts.join(' · ')}`;
     renderScore();
     recheckConfirm();
 
-    // Vibra quando passa a ser a vez do jogador.
+    // Vibra (e destaca "Sua vez" uma vez, turno-sua-vez) quando passa a ser a vez do jogador.
     if (!isHost) {
       const t = view.me && view.me.table ? view.tables.find((x) => x.id === view.me.table) : null;
       const key = t && inProgress(t) && t.turn === view.me.seat ? `${t.id}:${JSON.stringify(t.board)}` : null;
       // Na primeira visão (ex.: reabriu a página) só registra, sem vibrar.
-      if (key && key !== lastTurnKey && lastTurnKey !== undefined) vibrate(40);
+      if (key && key !== lastTurnKey && lastTurnKey !== undefined) {
+        vibrate(40);
+        const card = cards.get(`mine:${t.id}`);
+        if (card) destacar(card.turnEl, { moment: 'turno-sua-vez' });
+      }
       lastTurnKey = key;
     }
+    seen = new Map(view.tables.map((t) => [t.id, { phase: phaseOf(t), key: matchKey(t) }]));
+    painted = true;
   }
 
   function onEvent(ev) {
@@ -1005,6 +1081,7 @@ ${parts.join(' · ')}`;
       const p = getPicker(sel);
       if (p) p.destroy();
     }
+    cancelMotion(wrap);
     for (const c of cards.values()) if (c.board.destroy) c.board.destroy();
     cards.clear();
     wrap.remove();

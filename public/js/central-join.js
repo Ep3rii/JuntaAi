@@ -12,6 +12,7 @@ import { parseAddress, playerUrl } from './address.js';
 import { getPreference } from './theme.js';
 import { createDiscovery, fetchRoomInfo, roomBase, hostForUrl } from './rooms-discovery.js';
 import { searchStatusText, playerCountText, joinPhase } from './central-nav.js';
+import { entrar, sair, stagger, animateList, cancelMotion, motionEnabled, reduceMotionPref } from './motion.js';
 
 /** Intervalo da reavaliação da fase enquanto procura (só na fase `searching`). */
 const PHASE_TICK_MS = 1000;
@@ -51,6 +52,17 @@ export function createJoinView(ctx) {
   let searchStartedAt = 0;
   let phaseTimer = null;
   let phase = NATIVE ? 'searching' : 'browser';
+  /**
+   * Linha de base do movimento (008, data-model.md › LinhaDeBase): `false` até a primeira pintura
+   * depois de abrir a etapa (ou voltar à página) — essa pintura não anima a fase nem as salas.
+   */
+  let painted = false;
+  /** Última visão de cada sala pintada, por chave (o toque no cartão usa a mais recente). */
+  const roomData = new Map();
+  const roomKey = (r) => `${r.host}:${r.port}`;
+  // A lista é sempre o mesmo elemento: a primeira chamada de `animateList` só registra a linha de
+  // base; daqui em diante, salas novas entram e as que somem saem em fantasma.
+  if (NATIVE) animateList(roomsList, (c) => c.dataset.key, null);
 
   const discovery = createDiscovery({
     server: ctx.server,
@@ -72,11 +84,14 @@ export function createJoinView(ctx) {
     phaseTimer = null;
   }
 
+  /** Tela do jogador em `base`, com as escolhas deste aparelho (a sala é outra origem: não lê o que está salvo aqui). */
   function enterRoom(base) {
-    location.href = playerUrl(base, { name: ctx.getName(), app: NATIVE, theme: getPreference() });
+    location.href = playerUrl(base, { name: ctx.getName(), app: NATIVE, theme: getPreference(), reduceMotion: reduceMotionPref().app });
   }
 
   function roomCard(r) {
+    const key = roomKey(r);
+    roomData.set(key, r);
     const info = r.info;
     const title = (info && info.roomName) || r.name;
     let line;
@@ -88,10 +103,12 @@ export function createJoinView(ctx) {
       'button.room-card',
       {
         type: 'button',
+        dataset: { key },
         onclick: () => {
           haptic();
-          if (r.status === 'ok') enterRoom(roomBase(r));
-          else probeAndEnter(roomBase(r), null);
+          const cur = roomData.get(key) || r;
+          if (cur.status === 'ok') enterRoom(roomBase(cur));
+          else probeAndEnter(roomBase(cur), null);
         },
         'aria-label': `Entrar em ${title}. ${line}${info ? `. ${playerCountText(info.players)}` : ''}`,
       },
@@ -123,14 +140,57 @@ export function createJoinView(ctx) {
     else searchStatus.removeAttribute('title');
     // Só os nomes da busca atual (a última de Entrar), sem acumular salas que já fecharam.
     if (list.length) writeSeenRooms(discovery.knownNames());
-    setPhase(next);
-    if (list.length) fill(roomsList, list.map(roomCard));
-    else fill(roomsList);
+    const animate = painted;
+    const enteringFound = next === 'found' && phase !== 'found';
+    setPhase(next, animate);
+    paintRooms(list, { animate, enteringFound });
+    painted = true;
   }
 
-  /** Mostra o bloco da fase e passa a ação principal ao QR só em `empty` (FR-010/FR-011). */
-  function setPhase(next) {
+  /**
+   * Pinta os cartões. Mesmas salas na mesma ordem: só o conteúdo muda, no próprio cartão (nada
+   * anima e uma entrada em curso continua). Fase `found` pela primeira vez: entrada em sequência.
+   * Sala nova ou que sumiu (atualização a cada 8 s): `animateList` anima só a diferença.
+   */
+  function paintRooms(list, { animate, enteringFound }) {
+    const keys = list.map(roomKey);
+    const shown = [...roomsList.children].map((c) => c.dataset.key);
+    if (keys.length && keys.length === shown.length && keys.every((k, i) => k === shown[i])) {
+      list.forEach((r, i) => {
+        const card = roomsList.children[i];
+        const fresh = roomCard(r);
+        card.replaceChildren(...fresh.childNodes);
+        card.setAttribute('aria-label', fresh.getAttribute('aria-label'));
+      });
+      return;
+    }
+    if (enteringFound || !animate) {
+      if (!enteringFound) cancelMotion(roomsList);
+      fill(roomsList, list.map(roomCard));
+      if (enteringFound && animate) stagger([...roomsList.children], { moment: 'central-lista-salas' });
+      return;
+    }
+    animateList(roomsList, (c) => c.dataset.key, () => fill(roomsList, list.map(roomCard)), { moment: 'central-lista-salas' });
+  }
+
+  /** Bloco visível em cada fase (`browser` não tem bloco de fase). */
+  function phaseBlock(p) {
+    if (p === 'searching') return radar;
+    if (p === 'empty') return joinHelp;
+    if (p === 'found') return roomsBlock;
+    return null;
+  }
+
+  /**
+   * Mostra o bloco da fase e passa a ação principal ao QR só em `empty` (FR-010/FR-011). Com
+   * `animate`, o bloco novo aparece por opacidade e o anterior sai num fantasma (008,
+   * central-fase-entrar); a classe do `#scan-qr` muda na hora.
+   */
+  function setPhase(next, animate = false) {
     const changed = next !== phase;
+    const before = changed && animate ? phaseBlock(phase) : null;
+    // Fantasma do bloco anterior antes de escondê-lo (estado final logo em seguida).
+    if (before && !before.hidden) sair(before, { to: 'fade', keep: true });
     phase = next;
     roomsPanel.dataset.phase = next;
     radar.hidden = next !== 'searching';
@@ -141,6 +201,8 @@ export function createJoinView(ctx) {
     addressSubmit.classList.toggle('primary', !qrButton || next !== 'empty');
     // Sem leitor de QR, o endereço é a saída: abre "Outras formas de entrar" ao chegar em `empty`.
     if (changed && next === 'empty' && !qrButton) otherWays.open = true;
+    const after = changed && animate ? phaseBlock(next) : null;
+    if (after) entrar(after, { from: 'fade', moment: 'central-fase-entrar' });
     // O relógio só roda enquanto procura; para em `empty`/`found` (uma sala que some não volta ao radar).
     if (next === 'searching' && active) {
       if (!phaseTimer) phaseTimer = setInterval(renderRooms, PHASE_TICK_MS);
@@ -178,7 +240,7 @@ export function createJoinView(ctx) {
     const error = discovery.error();
     if (error && /rede local/i.test(error)) msg += ' Permita o acesso à rede local nas configurações do app.';
     showAddressError(msg);
-    if (!button) addressForm.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!button) addressForm.scrollIntoView({ behavior: motionEnabled() ? 'smooth' : 'auto', block: 'end' });
     return undefined;
   }
 
@@ -346,7 +408,7 @@ export function createJoinView(ctx) {
         ),
         h(
           'button.primary.block',
-          { type: 'button', id: 'join-this-room', onclick: () => (location.href = playerUrl('/', { name: ctx.getName(), theme: getPreference() })) },
+          { type: 'button', id: 'join-this-room', onclick: () => enterRoom('/') },
           icon('enter'),
           'Entrar nesta sala'
         )
@@ -377,6 +439,7 @@ export function createJoinView(ctx) {
     title: 'Entrar na sala',
     enter() {
       active = true;
+      painted = false;
       addressError.textContent = '';
       if (otherWays) otherWays.open = false;
       // A lista (e o relógio da fase) recomeça do zero a cada vez que a etapa abre.
@@ -384,6 +447,7 @@ export function createJoinView(ctx) {
     },
     leave() {
       active = false;
+      cancelMotion(el);
       probeToken++;
       probing = false;
       stopPhaseTimer();
@@ -392,12 +456,17 @@ export function createJoinView(ctx) {
     },
     /** Página oculta. */
     pause() {
+      cancelMotion(el);
       stopPhaseTimer();
       discovery.stop();
     },
     /** Página visível de novo ou permissão de rede local concedida: recomeça do zero. */
     resume() {
-      if (NATIVE && active) restartSearch();
+      if (NATIVE && active) {
+        // Volta à página: a busca recomeça do zero e a primeira pintura não anima.
+        painted = false;
+        restartSearch();
+      }
     },
   };
 }

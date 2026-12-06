@@ -1,6 +1,6 @@
 {
   "name": "juntaai",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "JuntaAí: jogos em grupo no celular, na rede local e sem internet (app Android + host Node.js).",
   "main": "server/index.js",
   "bin": {

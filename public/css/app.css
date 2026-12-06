@@ -239,6 +239,27 @@
 }
 /* tema:fim */
 
+/* Movimento (feature 008, specs/008-animacoes/contracts/motion-ui.md › Tokens CSS). Durações e
+   curvas iguais a TOKENS de public/js/motion-core.js (tests/motion-core.test.js). Cores do movimento
+   só por referência aos tokens do tema; --confetti-1..4 ficam nos blocos de tema acima (007). */
+:root {
+  --dur-press: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-long: 280ms;
+  --dur-game: 320ms;
+  --dur-game-max: 600ms;
+  --dur-celebrate: 2400ms;
+  --ease-enter: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-bounce: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ease-fall: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-linear: linear;
+  --motion-glow: var(--highlight);
+  --motion-ring: var(--accent);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -327,6 +348,26 @@ a {
 #status[data-state='online'] {
   background: var(--ok);
   box-shadow: 0 0 0 3px var(--ok-bg);
+}
+
+/* Anel/brilho de `destacar` (008, motion-ui.md › Regras de CSS): status da conexão e contador de
+   jogadores (status-conexao, lobby-contador). Invisível parado; a biblioteca só acende e apaga a
+   opacidade; sem toque e sem transição de cor no estado. */
+#status,
+.count {
+  position: relative;
+}
+
+#status::after,
+.count::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--motion-ring);
+  box-shadow: 0 0 8px var(--motion-glow);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .offline-banner {
@@ -418,8 +459,9 @@ button,
   justify-content: center;
   gap: 8px;
   text-decoration: none;
-  /* sem transição de cor (007, research.md › Decisão 12): a troca de tema é instantânea */
-  transition: transform 0.08s ease, filter 0.15s ease;
+  /* Só escala e opacidade animam (008, FR-003): cor, filtro e borda mudam na hora (a troca de tema
+     também é instantânea, 007 › research.md › Decisão 12). */
+  transition: transform var(--dur-press) var(--ease-move), opacity var(--dur-press) var(--ease-move);
   touch-action: manipulation;
 }
 
@@ -427,8 +469,11 @@ button:hover:not(:disabled) {
   filter: brightness(1.12);
 }
 
-button:active:not(:disabled) {
-  transform: scale(0.97);
+/* Pressionar (008, central-pressionar): no próprio botão, sem pseudo-elemento (as casas do Bingo já
+   usam ::after para a marca); botão inativo não anima. Com "reduzir", o retorno é instantâneo. */
+button:not(:disabled):active {
+  transform: scale(0.96);
+  opacity: 0.88;
 }
 
 button:disabled {
@@ -661,6 +706,11 @@ label.check input:disabled {
   font-weight: 600;
 }
 
+/* Jogador desconectado no lobby do jogador (antes um estilo inline). */
+.chip.off {
+  opacity: 0.5;
+}
+
 /* ---------- convite / QR ---------- */
 .invite {
   text-align: center;
@@ -758,7 +808,6 @@ details.more summary {
   place-items: center;
   padding: 16px;
   z-index: 50;
-  animation: fade 0.15s ease;
 }
 
 .modal {
@@ -829,8 +878,6 @@ details.more summary {
   border-radius: 12px;
   box-shadow: var(--shadow);
   font-weight: 600;
-  animation: rise 0.2s ease;
-  transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
 .toast.success {
@@ -843,24 +890,8 @@ details.more summary {
   border-color: var(--danger);
 }
 
-.toast.out {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-}
-
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
-}
-
+/* Reduzir movimento (FR-010–FR-013): o ajuste do aparelho OU a opção do app (`data-motion="reduce"`,
+   gravado antes do primeiro quadro por js/theme-boot.js e por js/motion.js) terminam tudo na hora. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -869,6 +900,45 @@ details.more summary {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+/* Página em segundo plano: laços pausados (FR-006). */
+:root[data-visible="false"] *,
+:root[data-visible="false"] *::before,
+:root[data-visible="false"] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Camada dos fantasmas (saídas) e das celebrações: fixa, recortada e sem toque; abaixo dos avisos. */
+.motion-layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 90;
+}
+
+/* O transform do fantasma da etapa viraria a referência da barra fixa de Criar, que saltaria do rodapé
+   para cima dos cartões: no fantasma ela some na hora. */
+.motion-ghost .create-bar {
+  display: none;
+}
+
+/* Etapas da central entram de lado sem criar rolagem horizontal (FR-029). O recorte fica no `main`
+   da central, e não no próprio `.central` (motion-ui.md › Regras de CSS): a seta de voltar avança
+   10 px para fora do `.central` (`.screen-head`, margem -10 px) e perderia essa faixa do toque; o
+   recuo do `main` (16 px) contém a seta, e os 24 px da entrada de lado são cortados na borda da tela. */
+.central-page main {
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* ---------- app (central, botões compactos na barra) ---------- */
@@ -1398,14 +1468,15 @@ label.field > span {
   transform-origin: 50% 90%;
 }
 
-/* O aceno só roda sem "reduzir movimento" (spec 006, FR-016). */
+/* O aceno só roda sem "reduzir movimento" do aparelho nem do app (spec 006, FR-016; 008, FR-006).
+   3200 ms = 4/3 de --dur-celebrate. */
 @media (prefers-reduced-motion: no-preference) {
-  .hero-mascot {
-    animation: juntaai-wave 3.2s ease-in-out infinite;
+  :root[data-motion="full"] .hero-mascot {
+    animation: motion-aguardar-onda calc(var(--dur-celebrate) * 4 / 3) var(--ease-move) infinite;
   }
 }
 
-@keyframes juntaai-wave {
+@keyframes motion-aguardar-onda {
   0%,
   70%,
   100% {
@@ -1508,9 +1579,8 @@ button.app-game[aria-pressed='true'] {
   place-items: center;
   background: var(--highlight);
   color: var(--highlight-ink);
+  /* Aparece por opacidade, na hora; o movimento é o `selecionar` da biblioteca (008). */
   opacity: 0;
-  transform: scale(0.6);
-  transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
 .app-game-check .ic {
@@ -1521,7 +1591,6 @@ button.app-game[aria-pressed='true'] {
 
 button.app-game[aria-pressed='true'] .app-game-check {
   opacity: 1;
-  transform: none;
 }
 
 .game-art {
@@ -1647,11 +1716,8 @@ button.app-game[aria-pressed='true'] .app-game-check {
   transform-origin: 50% 90%;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .wait-card .mascot {
-    animation: juntaai-wave 3.2s ease-in-out infinite;
-  }
-}
+/* O mascote da espera está sempre na pose "esperando": o balanço é o laço `motion-aguardar-mascote`
+   (008, lobby-esperando); o aceno do Início não se repete aqui (FR-006). */
 
 /* ---------- convite / QR: cartão de papel (claro nos dois temas) ---------- */
 .invite-card {
@@ -1821,7 +1887,7 @@ label.field > span.picker,
   border-radius: 24px 24px 0 0;
   box-shadow: var(--shadow);
   padding: 8px 8px calc(12px + env(safe-area-inset-bottom));
-  animation: picker-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: motion-picker-up var(--dur-base) var(--ease-enter);
 }
 
 .picker-grip {
@@ -1937,12 +2003,13 @@ label.field > span.picker,
   visibility: visible;
 }
 
+/* Lista fechando (picker.js tira do DOM em 1,5 × --dur-fast = 180 ms). */
 .picker-overlay.closing {
-  animation: picker-fade-out 0.18s ease forwards;
+  animation: motion-picker-fade-out calc(var(--dur-fast) * 1.5) var(--ease-exit) forwards;
 }
 
 .picker-overlay.closing .picker-sheet {
-  animation: picker-down 0.18s ease forwards;
+  animation: motion-picker-down calc(var(--dur-fast) * 1.5) var(--ease-exit) forwards;
 }
 
 @media (min-width: 720px) {
@@ -1957,7 +2024,7 @@ label.field > span.picker,
     border-bottom: 1px solid var(--line);
     border-radius: 24px;
     padding: 12px 8px;
-    animation: picker-pop 0.18s ease;
+    animation: motion-picker-pop calc(var(--dur-fast) * 1.5) var(--ease-enter);
   }
 
   .picker-grip {
@@ -1969,37 +2036,37 @@ label.field > span.picker,
   }
 
   .picker-overlay.closing .picker-sheet {
-    animation: picker-pop-out 0.18s ease forwards;
+    animation: motion-picker-pop-out calc(var(--dur-fast) * 1.5) var(--ease-exit) forwards;
   }
 }
 
-@keyframes picker-up {
+@keyframes motion-picker-up {
   from {
     transform: translateY(100%);
   }
 }
 
-@keyframes picker-down {
+@keyframes motion-picker-down {
   to {
     transform: translateY(100%);
   }
 }
 
-@keyframes picker-pop {
+@keyframes motion-picker-pop {
   from {
     opacity: 0;
     transform: scale(0.96);
   }
 }
 
-@keyframes picker-pop-out {
+@keyframes motion-picker-pop-out {
   to {
     opacity: 0;
     transform: scale(0.96);
   }
 }
 
-@keyframes picker-fade-out {
+@keyframes motion-picker-fade-out {
   to {
     opacity: 0;
   }
@@ -2090,6 +2157,7 @@ label.field > span.picker,
 }
 
 .match-table {
+  position: relative;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -2098,6 +2166,21 @@ label.field > span.picker,
   display: grid;
   gap: 10px;
   min-width: 0;
+}
+
+/* Anel/brilho de `destacar` (008, motion-ui.md › Regras de CSS): invisível parado; a biblioteca
+   acende e apaga só a opacidade (turno-cartao-mesa, turno-sua-vez, turno-resultado). Dentro da
+   própria caixa (sem rolagem horizontal) e sem toque. */
+.match-table::after,
+.match-turn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 3px solid var(--motion-ring);
+  box-shadow: 0 0 12px var(--motion-glow);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .match-table.my-turn {
@@ -2200,8 +2283,10 @@ label.field > span.picker,
 }
 
 .match-turn {
+  position: relative;
   margin: 0;
   font-weight: 700;
+  border-radius: 12px;
 }
 
 .match-turn.result {
@@ -2439,21 +2524,23 @@ label.field > span.picker,
   opacity: 0.5;
 }
 
+/* turno-pensando: laço `aguardar` (1000 ms = 5 × --dur-base; atrasos 150 e 300 ms = 1,25 e 2,5 ×
+   --dur-fast) só com movimento; parado, os pontos ficam em meia opacidade e o texto diz "pensando…". */
 @media (prefers-reduced-motion: no-preference) {
-  .match-thinking i {
-    animation: match-think 1s ease-in-out infinite;
+  :root[data-motion="full"] .match-thinking i {
+    animation: motion-aguardar-pensando calc(var(--dur-base) * 5) var(--ease-move) infinite;
   }
 
-  .match-thinking i:nth-child(2) {
-    animation-delay: 0.15s;
+  :root[data-motion="full"] .match-thinking i:nth-child(2) {
+    animation-delay: calc(var(--dur-fast) * 1.25);
   }
 
-  .match-thinking i:nth-child(3) {
-    animation-delay: 0.3s;
+  :root[data-motion="full"] .match-thinking i:nth-child(3) {
+    animation-delay: calc(var(--dur-fast) * 2.5);
   }
 }
 
-@keyframes match-think {
+@keyframes motion-aguardar-pensando {
   0%,
   100% {
     opacity: 0.3;
@@ -3321,7 +3408,7 @@ body .claim-bar {
     border-bottom: 1px solid var(--line);
     border-radius: 24px;
     padding: 8px 8px 10px;
-    animation: picker-pop 0.18s ease;
+    animation: motion-picker-pop calc(var(--dur-fast) * 1.5) var(--ease-enter);
   }
 
   .picker-grip {
@@ -3329,7 +3416,7 @@ body .claim-bar {
   }
 
   .picker-overlay.closing .picker-sheet {
-    animation: picker-pop-out 0.18s ease forwards;
+    animation: motion-picker-pop-out calc(var(--dur-fast) * 1.5) var(--ease-exit) forwards;
   }
 
   /* Avisos no canto superior direito, abaixo do topo (não cobrem cartela nem botões de baixo). */
@@ -3486,7 +3573,7 @@ button.app-game {
   overflow: hidden;
   background: radial-gradient(120px 90px at 0 0, var(--game-soft), transparent 100%), var(--card);
   box-shadow: inset 0 5px 0 var(--game-c);
-  transition: transform 0.08s ease;
+  transition: transform var(--dur-press) var(--ease-move), opacity var(--dur-press) var(--ease-move);
 }
 
 button.app-game[data-color] {
@@ -3570,24 +3657,6 @@ button.app-game[aria-pressed='true'] .app-game-check {
 /* O nome da sala vem depois da grade (FR-003): respiro entre os dois. */
 .screen-criar .room-name-panel {
   margin-top: 4px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  button.app-game[aria-pressed='true'] .app-game-check {
-    animation: juntaai-pop 0.22s ease-out;
-  }
-}
-
-@keyframes juntaai-pop {
-  0% {
-    transform: scale(0.4);
-  }
-  70% {
-    transform: scale(1.15);
-  }
-  100% {
-    transform: none;
-  }
 }
 
 /* ---------- Entrar na sala (US2): fases searching / empty / found, QR e "Outras formas" ---------- */
@@ -3676,39 +3745,32 @@ button.app-game[aria-pressed='true'] .app-game-check {
   height: auto;
 }
 
+/* Laço `aguardar` do radar (008, central-radar): só com movimento (aparelho e app). Ondas a cada
+   900 ms (1,5 × --dur-game-max) num ciclo de 2700 ms (4,5 ×). A troca de fase é o `entrar(fade)` da
+   biblioteca (central-fase-entrar), não mais uma animação de CSS. */
 @media (prefers-reduced-motion: no-preference) {
-  .radar-ring {
-    animation: juntaai-radar 2.7s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+  :root[data-motion="full"] .radar-ring {
+    animation: motion-aguardar-radar calc(var(--dur-game-max) * 4.5) var(--ease-move) infinite;
   }
 
-  .radar-ring:nth-child(2) {
-    animation-delay: 0.9s;
+  :root[data-motion="full"] .radar-ring:nth-child(2) {
+    animation-delay: calc(var(--dur-game-max) * 1.5);
   }
 
-  .radar-ring:nth-child(3) {
-    animation-delay: 1.8s;
+  :root[data-motion="full"] .radar-ring:nth-child(3) {
+    animation-delay: calc(var(--dur-game-max) * 3);
   }
 
-  .radar-mascot {
-    animation: juntaai-peek 2.7s ease-in-out infinite;
-    transform-origin: 50% 85%;
-  }
-
-  /* Troca de fase sem salto brusco: o bloco novo aparece suave. */
-  .join-help,
-  .rooms-list,
-  .radar {
-    animation-name: juntaai-fade-in;
-    animation-duration: 0.28s;
-    animation-timing-function: ease-out;
-  }
-
-  .radar {
-    animation-iteration-count: 1;
+  :root[data-motion="full"] .radar .mascot.pose-procurando {
+    animation: motion-aguardar-mascote calc(var(--dur-game-max) * 4.5) var(--ease-move) infinite;
   }
 }
 
-@keyframes juntaai-radar {
+.radar-mascot {
+  transform-origin: 50% 85%;
+}
+
+@keyframes motion-aguardar-radar {
   0% {
     transform: scale(0.3);
     opacity: 0.95;
@@ -3719,24 +3781,14 @@ button.app-game[aria-pressed='true'] .app-game-check {
   }
 }
 
-@keyframes juntaai-peek {
+/* Mascote procurando (radar) e esperando (lobby): balanço leve, sempre a partir da pose parada. */
+@keyframes motion-aguardar-mascote {
   0%,
   100% {
-    transform: rotate(-4deg);
+    transform: rotate(-3deg);
   }
   50% {
-    transform: rotate(4deg) translateY(-2px);
-  }
-}
-
-@keyframes juntaai-fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    transform: rotate(3deg) translateY(-2px);
   }
 }
 
@@ -4084,20 +4136,134 @@ button.app-game[aria-pressed='true'] .app-game-check {
 }
 
 /* ---------- Personalidade (US4): poses do mascote ---------- */
-/* Bingo: o mascote "comemorando" fica em pé sobre a caixa laranja, fora dela (laranja some no
-   laranja). */
-.bingo-celebrate-stack {
+/* Celebração (008, motion.js › comemorar; motion-api.md): sobreposição que fecha sozinha em 3 s ou
+   com um toque (o toque só fecha). O mascote "comemorando" fica em pé sobre a caixa laranja, fora
+   dela (laranja some no laranja). Movimento só pela biblioteca (pulo e confete por transform e
+   opacity); sem movimento, fica a faixa estática com o mascote na pose (FR-013). */
+.motion-celebrate {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--overlay);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.motion-celebrate-stack {
+  position: relative;
+  z-index: 1;
   display: grid;
   justify-items: center;
   max-width: 90vw;
 }
 
-.bingo-celebrate-stack .mascot {
+.motion-celebrate-stack .mascot {
   position: relative;
   z-index: 1;
   width: 96px;
   margin-bottom: -6px;
   transform-origin: 50% 100%;
+}
+
+.motion-celebrate-box {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 28px;
+  padding: 28px 36px;
+  text-align: center;
+  box-shadow: var(--shadow);
+  max-width: 90vw;
+}
+
+.motion-celebrate-title {
+  font-size: clamp(3rem, 16vw, 6rem);
+  font-weight: 900;
+  letter-spacing: 4px;
+  line-height: 1;
+}
+
+.motion-celebrate-sub {
+  font-size: 1.3rem;
+  font-weight: 800;
+  margin: 10px 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.motion-celebrate-hint {
+  color: var(--accent-ink);
+}
+
+/* Confete: 36 peças nas cores do tema (--confetti-1..4); a peça parada é invisível (o quadro
+   inicial da queda a mostra). */
+.motion-confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.motion-confetti i {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  opacity: 0;
+}
+
+.motion-confetti .c1 {
+  background: var(--confetti-1);
+}
+
+.motion-confetti .c2 {
+  background: var(--confetti-2);
+}
+
+.motion-confetti .c3 {
+  background: var(--confetti-3);
+}
+
+.motion-confetti .c4 {
+  background: var(--confetti-4);
+}
+
+/* Área menor (paisagem baixa, `area: 'compact'`): um cartão no canto de cima, sem escurecer a tela
+   e sem cobrir a barra de ações (coluna da direita); o toque em qualquer lugar ainda só fecha. */
+.motion-celebrate.is-compact {
+  background: none;
+  place-items: start;
+  padding: calc(var(--topbar-h) + 8px + env(safe-area-inset-top)) 8px 8px calc(8px + env(safe-area-inset-left));
+}
+
+.motion-celebrate.is-compact .motion-celebrate-stack {
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(46vw, 320px);
+}
+
+.motion-celebrate.is-compact .mascot {
+  width: 56px;
+  margin-bottom: 0;
+}
+
+.motion-celebrate.is-compact .motion-celebrate-box {
+  padding: 10px 14px;
+  border-radius: 18px;
+  min-width: 0;
+}
+
+.motion-celebrate.is-compact .motion-celebrate-title {
+  font-size: 2rem;
+  letter-spacing: 2px;
+}
+
+.motion-celebrate.is-compact .motion-celebrate-sub {
+  font-size: 1rem;
+  margin: 4px 0 2px;
 }
 
 /* Jogo da Velha (match-ui): vitória do próprio jogador, mascote pequeno ao lado do texto. */
@@ -4117,45 +4283,13 @@ button.app-game[aria-pressed='true'] .app-game-check {
   transform-origin: 50% 92%;
 }
 
+/* "comemorando": o pulo (560 ms, uma vez) é o `comemorar` da biblioteca (motion.js), só no
+   aparelho do vencedor; aqui a pose fica parada. */
 @media (prefers-reduced-motion: no-preference) {
-  /* "esperando": balanço suave e contínuo (substitui o aceno nos cartões de espera). */
-  .wait-card .mascot.pose-esperando,
-  .host-play-wait .mascot.pose-esperando {
-    animation: juntaai-sway 4.2s ease-in-out infinite;
-  }
-
-  /* "comemorando": um pulo curto, uma vez só (≤ 600 ms). */
-  .bingo-celebrate-stack .mascot.pose-comemorando,
-  .match-win-mascot.pose-comemorando {
-    animation: juntaai-hop 0.56s cubic-bezier(0.3, 0.7, 0.4, 1) 1;
-  }
-}
-
-@keyframes juntaai-sway {
-  0%,
-  100% {
-    transform: rotate(-3deg);
-  }
-  50% {
-    transform: rotate(3deg) translateY(-1px);
-  }
-}
-
-@keyframes juntaai-hop {
-  0% {
-    transform: translateY(0) scale(1, 1);
-  }
-  20% {
-    transform: translateY(0) scale(1.06, 0.92);
-  }
-  50% {
-    transform: translateY(-14px) scale(0.97, 1.04);
-  }
-  80% {
-    transform: translateY(0) scale(1.04, 0.96);
-  }
-  100% {
-    transform: none;
+  /* "esperando": balanço suave e contínuo (lobby-esperando); 4200 ms = 1,75 × --dur-celebrate. */
+  :root[data-motion="full"] .wait-card .mascot.pose-esperando,
+  :root[data-motion="full"] .host-play-wait .mascot.pose-esperando {
+    animation: motion-aguardar-mascote calc(var(--dur-celebrate) * 1.75) var(--ease-move) infinite;
   }
 }
 
@@ -4173,11 +4307,6 @@ button.app-game[aria-pressed='true'] .app-game-check {
   .host-play-wait .mascot {
     width: 64px;
     margin-bottom: 4px;
-  }
-
-  .bingo-celebrate-stack .mascot {
-    width: 64px;
-    margin-bottom: -4px;
   }
 
   .match-win-mascot {
@@ -4347,6 +4476,79 @@ button.app-game[aria-pressed='true'] .app-game-check {
 }
 
 /* ==========================================================================
+   Spec 008 (US3, T029): seção "Movimento" da janela Aparência — interruptor "Reduzir animações"
+   Contrato: specs/008-animacoes/contracts/motion-ui.md › Folha "Aparência". A linha inteira é o
+   alvo (≥ 48 px); o interruptor troca de estado na hora (sem transição de cor nem de posição).
+   ========================================================================== */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 14px;
+  background: var(--card-2);
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.switch-row-label {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.switch-row input[role='switch'] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--line-strong);
+  border-radius: 999px;
+  background-color: var(--bg-2);
+  background-image: radial-gradient(circle closest-side, var(--muted) 0 calc(100% - 3px), transparent calc(100% - 2px));
+  background-size: 28px 28px;
+  background-repeat: no-repeat;
+  background-position: 0 50%;
+  cursor: pointer;
+}
+
+/* Ligado: trilho na cor de destaque e botão à direita (posição, cor e borda: três pistas). */
+.switch-row input[role='switch']:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: radial-gradient(circle closest-side, var(--accent-ink) 0 calc(100% - 3px), transparent calc(100% - 2px));
+  background-position: 100% 50%;
+}
+
+.switch-row input[role='switch']:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Aparelho já reduz: ligado e travado. Continua legível (sem esmaecer); a borda tracejada e a nota
+   abaixo dizem que a escolha vem do aparelho. */
+.switch-row:has(input[role='switch']:disabled) {
+  cursor: default;
+}
+
+.switch-row input[role='switch']:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+#reduce-motion-note {
+  margin: 0;
+}
+
+/* ==========================================================================
    Spec 007 (US2): as três cores da marca nos dois temas
    Contratos: specs/007-tema-claro-escuro/contracts/appearance-ui.md › Superfícies e
    contracts/theme-tokens.md › Faixa da marca
@@ -4456,10 +4658,14 @@ button.app-game[aria-pressed='true'] .app-game-check {
   margin-top: 6px;
 }
 
-/* Celebração do Bingo: o halo fica em pé sobre a caixa laranja (o recuo era da arte). */
-.bingo-celebrate-stack .mascot-halo {
+/* Celebração: o halo fica em pé sobre a caixa laranja (o recuo era da arte). */
+.motion-celebrate-stack .mascot-halo {
   z-index: 1;
   margin-bottom: -6px;
+}
+
+.motion-celebrate.is-compact .motion-celebrate-stack .mascot-halo {
+  margin-bottom: 0;
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
@@ -4473,9 +4679,5 @@ button.app-game[aria-pressed='true'] .app-game-check {
 
   .hero .mascot-halo + h1 {
     margin: 4px 0 6px;
-  }
-
-  .bingo-celebrate-stack .mascot-halo {
-    margin-bottom: -4px;
   }
 }

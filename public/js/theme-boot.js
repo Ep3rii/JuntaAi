@@ -107,3 +107,65 @@
     }
   }
 })();
+
+/* Movimento antes da primeira pintura (feature 008, T002/T009): `<html data-motion="reduce|full">`.
+ * `reduce` quando o aparelho pede menos movimento (prefers-reduced-motion: reduce) OU a opção do app
+ * `juntaai.reduceMotion` vale "1". Acompanha a mudança do ajuste do aparelho. Espelha
+ * resolveMotion/readReduceMotion de public/js/motion-core.js (tests/motion-prefs.test.js).
+ * `#motion=reduce` na URL (playerUrl, vindo da central do app, que é outra origem) liga a opção aqui:
+ * grava a chave e marca `window.__juntaaiReduceMotion`, que vale mesmo com o armazenamento bloqueado.
+ * Contrato: specs/008-animacoes/contracts/motion-ui.md › Atributos na raiz. Nunca lança. */
+(function () {
+  var KEY = 'juntaai.reduceMotion';
+  var w = window;
+  var mql = null;
+
+  function adoptFromUrl() {
+    try {
+      if (w.location.hash !== '#motion=reduce') return;
+      w.__juntaaiReduceMotion = true;
+      w.localStorage.setItem(KEY, '1');
+    } catch (e) {
+      /* armazenamento bloqueado: vale só nesta página */
+    }
+  }
+
+  function appReduce() {
+    if (w.__juntaaiReduceMotion === true) return true;
+    try {
+      return w.localStorage.getItem(KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function osReduce() {
+    try {
+      return !!(mql && mql.matches);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function apply() {
+    try {
+      document.documentElement.setAttribute('data-motion', osReduce() || appReduce() ? 'reduce' : 'full');
+    } catch (e) {
+      /* sem documento: nada a fazer */
+    }
+  }
+
+  try {
+    if (typeof w.matchMedia === 'function') mql = w.matchMedia('(prefers-reduced-motion: reduce)');
+  } catch (e) {
+    mql = null;
+  }
+  adoptFromUrl();
+  apply();
+  try {
+    if (mql && typeof mql.addEventListener === 'function') mql.addEventListener('change', apply);
+    else if (mql && typeof mql.addListener === 'function') mql.addListener(apply);
+  } catch (e) {
+    /* sem aviso de mudança: vale o valor lido agora */
+  }
+})();
