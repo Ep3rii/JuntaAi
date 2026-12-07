@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 // picker.js lê descritores de HTMLSelectElement ao carregar; no Node basta um esqueleto.
 globalThis.HTMLSelectElement ??= class HTMLSelectElement {};
-const { createTableLabeler, pendingRematchTable, hasBoard } = await import('../public/js/match-ui.js');
+const { createTableLabeler, pendingRematchTable, hasBoard, outcomeText, isWinner } = await import('../public/js/match-ui.js');
 
 const t = (id, kind = 'pvp') => ({ id, kind });
 
@@ -73,4 +73,66 @@ test('has-board: só quando a área de foco tem um cartão de mesa (layout sem :
   assert.equal(hasBoard(focus(1)), true);
   assert.equal(hasBoard(focus(3)), true);
   assert.equal(hasBoard(null), false);
+});
+
+// ---------- texto do resultado e mascote (feature 009, T010) ----------
+
+const QUATRO = { draw: 'Grade cheia! Ninguém fez quatro em linha.', win: 'Quatro em linha.' };
+const ended = (outcome, labels = ['Laranja', 'Amarelo']) => ({
+  id: 't1',
+  kind: 'pvp',
+  seats: [seat(0, 'ana', { name: 'Ana', label: labels[0] }), seat(1, 'bia', { name: 'Bia', label: labels[1] })],
+  outcome,
+});
+/** Texto visto pelo assento 0, pelo assento 1 e por quem assiste (ou o host). */
+const views = (table, texts) => [0, 1, null].map((s) => outcomeText(table, s, texts));
+
+test('texts.win: acrescenta o motivo para vencedor, perdedor e espectador/host', () => {
+  assert.deepEqual(views(ended({ winner: 0, reason: 'win' }), QUATRO), [
+    'Você venceu! Quatro em linha.',
+    'Você perdeu. Quatro em linha.',
+    'Ana venceu (Laranja). Quatro em linha.',
+  ]);
+});
+
+test('texts.draw: o texto do jogo no empate, igual para todos', () => {
+  assert.deepEqual(views(ended({ winner: null, reason: 'draw' }), QUATRO), Array(3).fill(QUATRO.draw));
+});
+
+test('texts.win não muda desistência, abandono, reivindicação nem encerramento', () => {
+  for (const outcome of [
+    { winner: 0, reason: 'resign' },
+    { winner: 0, reason: 'abandono' },
+    { winner: 0, reason: 'claimed' },
+    { winner: null, reason: 'aborted' },
+  ]) {
+    const table = ended(outcome);
+    assert.deepEqual(views(table, QUATRO), views(table, { draw: QUATRO.draw }), outcome.reason);
+  }
+});
+
+test('sem texts.win: textos do Jogo da Velha como antes', () => {
+  const velha = { draw: 'Deu velha! Ninguém completou uma linha.' };
+  const at = (outcome) => views(ended(outcome, ['X', 'O']), velha);
+  assert.deepEqual(at({ winner: 0, reason: 'win' }), ['Você venceu!', 'Você perdeu.', 'Ana venceu (X).']);
+  assert.deepEqual(at({ winner: null, reason: 'draw' }), Array(3).fill(velha.draw));
+  assert.deepEqual(at({ winner: 0, reason: 'resign' }), ['Bia desistiu. Você venceu!', 'Você desistiu. Ana venceu.', 'Bia desistiu. Ana venceu (X).']);
+  assert.deepEqual(at({ winner: 0, reason: 'abandono' }), ['Bia saiu da partida. Você venceu!', 'Bia saiu da partida. Ana venceu.', 'Bia saiu da partida. Ana venceu (X).']);
+  assert.deepEqual(at({ winner: 0, reason: 'claimed' }), [
+    'Você venceu: o adversário não voltou a tempo.',
+    'Ana venceu. O adversário ficou ausente por mais de 5 minutos.',
+    'Ana venceu (X). O adversário ficou ausente por mais de 5 minutos.',
+  ]);
+  assert.deepEqual(at({ winner: null, reason: 'aborted' }), Array(3).fill('Partida encerrada sem resultado.'));
+});
+
+test('mascote "comemorando": para o vencedor de qualquer jogo de turnos, e só para ele', () => {
+  const who = (table) => [0, 1, null].map((s) => isWinner(table, s));
+  for (const labels of [['X', 'O'], ['Laranja', 'Amarelo']]) {
+    for (const reason of ['win', 'resign', 'abandono', 'claimed']) {
+      assert.deepEqual(who(ended({ winner: 1, reason }, labels)), [false, true, false], `${labels[0]} ${reason}`);
+    }
+    for (const reason of ['draw', 'aborted']) assert.deepEqual(who(ended({ winner: null, reason }, labels)), [false, false, false], reason);
+    assert.deepEqual(who(ended(null, labels)), [false, false, false], 'em andamento');
+  }
 });

@@ -2617,6 +2617,10 @@ label.field > span.picker,
   scroll-margin-bottom: calc(24px + var(--bottombar-h));
 }
 
+.app-game {
+  scroll-margin-block: 8px calc(8px + var(--bottombar-h) + env(safe-area-inset-bottom));
+}
+
 /* ---------- Início (US1): cabeçalho do nome + dois botões no fluxo ---------- */
 .notice-slot:empty {
   display: none;
@@ -2752,6 +2756,9 @@ body[data-view='criar'] {
 
 .create-bar button.big {
   min-height: 64px;
+  padding-inline: 12px;
+  /* "Criar sala de Quatro em Linha" inteiro a partir de 320 px. */
+  font-size: min(1.3rem, 5.2vw);
   border-radius: 18px;
 }
 

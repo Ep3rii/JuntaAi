@@ -8,8 +8,8 @@ Jogos em grupo **pelo celular, na rede local, sem internet**. É um **app Androi
 toca em **Criar sala**, escolhe o jogo e confirma — o próprio celular vira o host. Os outros tocam em
 **Entrar na sala** no app (a sala aparece sozinha na lista) ou entram pelo navegador, lendo o QR code.
 
-Jogos disponíveis: **Bingo** (75 bolas) e **Jogo da Velha** (em duplas, com mesas simultâneas e
-jogo contra o computador).
+Jogos disponíveis: **Bingo** (75 bolas), **Jogo da Velha** e **Quatro em Linha** (os dois em duplas,
+com mesas simultâneas e jogo contra o computador em três níveis).
 
 Identidade visual (marca, paleta, tipografia, telas): [`specs/004-identidade-juntaai/`](specs/004-identidade-juntaai/).
 
@@ -71,16 +71,16 @@ acontece.
 
 O mascote muda de **pose** conforme o momento: **procurando** no radar de Entrar, **esperando** na
 sala sem jogadores (host) e enquanto o jogador aguarda o jogo, e **comemorando** na vitória (BINGO!
-confirmado, anúncio do vencedor no host e "Você venceu!" na mesa do Jogo da Velha). Com
-"Remover animações" / "reduzir movimento" ligado no aparelho, as poses aparecem paradas.
+confirmado, anúncio do vencedor no host e "Você venceu!" na mesa do Jogo da Velha ou do
+Quatro em Linha). Com "Remover animações" / "reduzir movimento" ligado no aparelho, as poses aparecem paradas.
 
 **Animações**: as etapas da central entram e saem no sentido do caminho (avançar vem da direita,
 voltar vem da esquerda), os botões afundam ao toque e as listas de jogos e de salas entram em
 sequência. No lobby, os nomes entram e saem suavemente e o contador destaca a mudança. Nos jogos: a
 bola sorteada salta, a casa marcada carimba, o BINGO! confirmado solta confete só para o vencedor (até
-3 s; um toque fecha), as marcas do Jogo da Velha surgem na casa e a linha vencedora acende em
-sequência. As animações são curtas e **nunca seguram um toque**: o estado novo já vale quando elas
-começam. Para desligá-las, ligue **Reduzir animações** em **Aparência** (vale só para aquele aparelho
+3 s; um toque fecha), as marcas do Jogo da Velha surgem na casa, a peça do Quatro em Linha cai
+pela coluna e a linha vencedora acende em sequência. As animações são curtas e **nunca seguram um
+toque**: o estado novo já vale quando elas começam. Para desligá-las, ligue **Reduzir animações** em **Aparência** (vale só para aquele aparelho
 ou navegador e fica guardado): tudo troca na hora e continua visível. Ao contrário do tema, a opção
 não acompanha você na sala de **outro aparelho**: ligue-a também em **Aparência** dentro da sala. Se
 o Android já estiver com "Remover animações", o JuntaAí respeita em todas as salas e a opção aparece
@@ -138,6 +138,18 @@ Dica: ligue o **hotspot** do celular host e peça para os jogadores se conectare
   ao trocar de jogo e voltar.
 - O host também pode jogar: **Jogar também** no painel coloca o host na lista de jogadores, e ele
   entra nas mesas como todos.
+
+## Quatro em Linha
+
+- Grade de 7 colunas e 6 linhas: toque numa coluna e a peça cai até a casa livre mais baixa. Vence quem
+  formar primeiro quatro peças da sua cor em linha (horizontal, vertical ou diagonal); grade cheia sem
+  linha é empate.
+- As peças se distinguem pela cor **e pela forma**: a **laranja** é lisa e a **amarela** tem um anel por
+  dentro. A laranja sempre começa; na revanche, os jogadores trocam de cor.
+- **Contra o computador** em três níveis: **Fácil**, **Médio** e **Difícil** (o difícil planeja várias
+  jogadas à frente, mas não é imbatível).
+- Modos de partida, assistir, revanche, reconexão, demonstração, placar e **Jogar também** funcionam
+  como no Jogo da Velha.
 
 ## Problemas comuns
 
@@ -218,7 +230,7 @@ Cada jogo é um plugin com duas partes:
 
 Jogos de vez (dois jogadores, um de cada vez) podem usar a base comum `public/core/match/`: basta
 escrever as regras ([contrato](specs/003-jogos-classicos/contracts/turn-rules.md)) e ganhar mesas,
-modos de partida, espectadores, placar e computador, como o Jogo da Velha.
+modos de partida, espectadores, placar e computador, como o Jogo da Velha e o Quatro em Linha.
 
 Registre-o em `public/core/games/index.js` — ele aparece sozinho na central. Contratos:
 [plugin de jogo](specs/001-central-jogos-bingo/contracts/game-plugin.md),
@@ -270,7 +282,7 @@ tests/             testes automatizados
 specs/             especificações (Spec Kit): 001 central + Bingo, 002 app Android,
                    003 jogos clássicos (Jogo da Velha), 004 identidade visual,
                    005 navegação em etapas e layout, 006 polimento da central,
-                   007 tema claro e escuro, 008 animações
+                   007 tema claro e escuro, 008 animações, 009 Quatro em Linha
 ```
 
 ## Pendências e bugs

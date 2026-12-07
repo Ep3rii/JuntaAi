@@ -61,7 +61,8 @@ Classes de estado:
   vez, todas ficam `disabled` (o `match-ui` já mostra de quem é a vez). Jogada otimista: a peça
   aparece com `.pending` na casa livre mais baixa e é desfeita se `play` rejeitar; enquanto pendente,
   novos toques são ignorados (um toque duplo vale uma jogada).
-- **Visão nova**: confirma a otimista quando a casa chega ocupada; descarta se a mesa mudou ou
+- **Visão nova**: a otimista só vale na posição em que foi jogada (mesa, jogadores e número de
+  peças): sai quando a jogada é confirmada, a mesa mudou, outra partida começou na mesma mesa ou
   `canMove` caiu; encerra qualquer animação em curso no estado final.
 - **Anúncios**: a cada visão com `last` diferente do anterior (com a grade já na tela), escreve
   `moveAnnouncement` na região `aria-live`; ao surgir resultado, escreve o texto de resultado.
@@ -75,7 +76,7 @@ Classes de estado:
 | Colunas | `grid-template-columns: repeat(7, minmax(44px, 1fr))`, sem vão entre colunas; respiro dentro das casas. |
 | Em pé, cartão com < 308 px úteis (≈ até 399 px de largura) | Grade com a largura da tela menos as áreas seguras (`margin-inline: calc(50% - 50vw)`), sem rolagem horizontal. |
 | Em pé, telas maiores | Largura até 420 px (jogador) e limitada pela altura (~62vh), centrada. |
-| Paisagem baixa (≤ 500 px de altura) | Altura da grade = altura útil − respiros; casas podem ter < 44 px de altura; colunas ≥ 44 px de largura; grade à esquerda no cartão, jogadores/vez/ações à direita; com largura ≤ 760 px, mesas/fila/placar descem para baixo do cartão. |
+| Paisagem baixa (≤ 500 px de altura) | Altura da grade = altura útil − respiros; casas podem ter < 44 px de altura; colunas ≥ 44 px de largura; grade à esquerda no cartão, jogadores/vez/ações à direita; com largura ≤ 900 px, mesas/fila/placar descem para baixo do cartão. |
 | Peças | Círculo com diâmetro = menor lado da casa − respiro; anel interno da amarela ≈ 45% do diâmetro. |
 
 ## Cores (feature 007)

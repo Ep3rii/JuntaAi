@@ -5,7 +5,7 @@
 // Fora do `npm test` de propósito (o nome nunca termina em `.test.mjs`). Uso:
 //
 //   npm i --no-save playwright-core        (uma vez; não grava no package.json)
-//   node tests/e2e/layout.mjs [--base http://localhost:8080] [--only central,app,catalog,history,rotation,host,player,polimento,tema,movimento]
+//   node tests/e2e/layout.mjs [--base http://localhost:8080] [--only central,app,catalog,history,rotation,host,player,polimento,quatro,tema,movimento]
 //                             [--vp 320x640,740x360] [--timeout 3600] [--temas dark,light]
 //
 // Sem `--base`, sobe `node server/index.js --port <porta livre>` com tempo limite (o processo filho
@@ -36,6 +36,13 @@
 // `openRoom` (host + 2 jogadores em contextos separados). Roda uma vez (viewports próprias; `--vp`
 // substitui) e cuida do próprio tema. `--passos` também filtra os passos desta suíte. O passo
 // `movimentoQuadros` mede os quadros com a CPU 4× mais lenta: rode-o com o computador livre.
+//
+// Suíte `quatro` (feature 009): specs/009-quatro-em-linha/quickstart.md › 2 e 3. `quatroLayout` roda em
+// cada viewport e tema (jogador, "Minha jogada" e miniatura do host; capturas `009-*`);
+// `quatroPartida` roda uma vez em 360×740 e `quatroFicha` (cartão em Criar sala e "Como jogar"), uma
+// vez por tema em 320×640 e 360×740. `quatroPendente` (jogada otimista × outra partida na mesma mesa)
+// roda uma vez. `--passos` também filtra estes quatro. Sem `--vp`, `quatroLayout` inclui ainda os
+// celulares deitados 780×360 e 844×390, e os dois jogadores têm apelidos de 20 caracteres.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -43,6 +50,7 @@ import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LIMITS, MOMENTS, momentById } from '../../public/js/motion-core.js';
+import { rules as quatroRules, meta as quatroMeta } from '../../public/core/games/quatro.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
@@ -75,7 +83,7 @@ export const PAGES = {
   player: '/',
 };
 
-const SUITES = ['central', 'app', 'catalog', 'history', 'rotation', 'host', 'player', 'polimento', 'tema', 'movimento'];
+const SUITES = ['central', 'app', 'catalog', 'history', 'rotation', 'host', 'player', 'polimento', 'quatro', 'tema', 'movimento'];
 const only = new Set(String(arg('only', SUITES.join(','))).split(',').map((s) => s.trim()).filter(Boolean));
 const viewports = arg('vp')
   ? String(arg('vp'))
@@ -623,12 +631,15 @@ async function centralCreate(page, label, vp, prefix) {
   record(`${label}: #confirm-create visível sem rolar`, c.pass, c.detail);
   const g = await checkGridClearsBar(page);
   record(`${label}: grade termina acima da barra fixa`, g.pass, g.detail);
-  // Os nomes dos jogos do catálogo real aparecem sem rolar (também em paisagem baixa).
+  // Os dois primeiros jogos do catálogo real aparecem sem rolar (também em paisagem baixa); os
+  // seguintes, rolando, sem ficar atrás da barra fixa (o catálogo cresce a cada jogo entregue).
   const names = page.locator('.app-game-name');
   for (let i = 0; i < (await names.count()); i++) {
-    const r = await checkVisibleWithoutScroll(page, names.nth(i));
-    record(`${label}: nome do jogo ${i + 1} visível sem rolar`, r.pass, r.detail);
+    if (i >= 2) await names.nth(i).evaluate((n) => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const r = i < 2 ? await checkVisibleWithoutScroll(page, names.nth(i)) : await names.nth(i).evaluate(fullyVisibleInPage);
+    record(`${label}: nome do jogo ${i + 1} visível ${i < 2 ? 'sem rolar' : 'ao rolar até ele'}`, r.pass, r.detail);
   }
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   const t = await checkTapTargets(page, '.central');
   record(`${label}: alvos de toque ≥ 44px`, t.pass, t.detail);
   await shot(page, prefix);
@@ -839,14 +850,15 @@ const suites = {
       record(`${label}: grade ≤ 3 alturas de tela`, g.height <= 3 * g.vh, `${g.height}px para ${g.vh}px (${(g.height / g.vh).toFixed(2)}×)`);
       const c = await checkVisibleWithoutScroll(page, '#confirm-create');
       record(`${label}: #confirm-create visível sem rolar`, c.pass, c.detail);
-      await pickGame(page, 'Bingo 11');
+      const eleventh = (await page.locator('.app-game-name').nth(10).innerText()).trim();
+      await pickGame(page, eleventh);
       const end = await page.evaluate(async () => {
         window.scrollTo(0, document.documentElement.scrollHeight);
         await new Promise((r) => setTimeout(r, 50));
         const b = document.querySelector('#confirm-create').getBoundingClientRect();
         return { pass: b.top >= 0 && b.bottom <= window.innerHeight, detail: `${Math.round(b.top)}–${Math.round(b.bottom)} de ${window.innerHeight}`, label: document.querySelector('#confirm-create').textContent.trim() };
       });
-      record(`${label}: #confirm-create visível com a grade no fim`, end.pass && /Bingo 11/.test(end.label), `${end.detail}, "${end.label}"`);
+      record(`${label}: #confirm-create visível com a grade no fim`, end.pass && end.label.includes(eleventh), `${end.detail}, "${end.label}"`);
       const gc = await checkGridClearsBar(page);
       record(`${label}: última carta acima da barra`, gc.pass, gc.detail);
       const o = await checkNoHorizontalOverflow(page);
@@ -6690,6 +6702,587 @@ suites.movimento = movimento;
 
 /** Catálogo de momentos (para os passos das histórias): `MOMENTS` de motion-core.js. */
 export { MOMENTS };
+
+// ---------- suíte `quatro` (feature 009): specs/009-quatro-em-linha/quickstart.md › 2 e 3 ----------
+
+/** Grade do próprio jogador (nunca a da mesa assistida). */
+const QUATRO_MINE = '.match-table:not(.watching) .quatro-board';
+
+/** Roda NA PÁGINA: peças da grade `sel`, linha a linha de cima para baixo (L, A ou "."). */
+function quatroGrid(sel) {
+  const board = document.querySelector(sel);
+  if (!board) return null;
+  const cols = [...board.querySelectorAll('.quatro-col')].map((c) => [...c.querySelectorAll('.quatro-cell')]);
+  return [0, 1, 2, 3, 4, 5].map((r) => cols.map((c) => (c[r].querySelector('.piece-a') ? 'L' : c[r].querySelector('.piece-b') ? 'A' : '.')).join(''));
+}
+
+/**
+ * Roda NA PÁGINA: medidas da grade `sel`. Colunas ≥ 44 px, dentro da janela e da altura inteira da
+ * grade (alvo de toque), sem vão entre elas; peças redondas e dentro da casa.
+ */
+function quatroMeasure(sel) {
+  const board = document.querySelector(sel);
+  if (!board) return { pass: false, detail: 'sem grade' };
+  const vw = document.documentElement.clientWidth;
+  const br = board.getBoundingClientRect();
+  const cols = [...board.querySelectorAll('.quatro-col')].map((c) => c.getBoundingClientRect());
+  const cells = [...board.querySelectorAll('.quatro-cell')].map((c) => c.getBoundingClientRect());
+  const min = Math.min(...cols.map((c) => c.width));
+  const gap = Math.max(...cols.slice(1).map((c, i) => Math.abs(c.left - cols[i].right)));
+  const inside = cols.every((c) => c.left >= -0.5 && c.right <= vw + 0.5);
+  const tall = cols.every((c) => br.height - c.height <= 11);
+  const round = [...board.querySelectorAll('.quatro-piece')].every((p) => {
+    const r = p.getBoundingClientRect();
+    const c = p.parentElement.getBoundingClientRect();
+    return r.width > 8 && Math.abs(r.width - r.height) < 1 && r.left >= c.left && r.right <= c.right && r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5;
+  });
+  return {
+    pass: cols.length === 7 && cells.length === 42 && min >= 44 - 0.01 && gap < 0.6 && inside && tall && round,
+    detail: `coluna ${min.toFixed(1)}px, casa ${cells[0].width.toFixed(1)}×${cells[0].height.toFixed(1)}, grade ${Math.round(br.width)}×${Math.round(br.height)}${inside ? '' : ', fora da janela'}${gap < 0.6 ? '' : `, vão ${gap}`}${tall ? '' : ', coluna baixa'}${round ? '' : ', peça fora do formato'}`,
+  };
+}
+
+/** Roda NA PÁGINA: peça × casa ≥ 3:1, as duas cores diferentes e o anel da amarela na cor da casa. */
+function quatroColors(sel) {
+  const rgb = (s) => (String(s).match(/[\d.]+/g) || []).map(Number);
+  const lum = (s) => {
+    const f = (v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+    const c = rgb(s);
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const one = (cls) => {
+    const p = document.querySelector(`${sel} .${cls}`);
+    if (!p) return null;
+    const cs = getComputedStyle(p);
+    return { color: cs.backgroundColor, image: cs.backgroundImage, cell: getComputedStyle(p.parentElement, '::before').backgroundColor };
+  };
+  const a = one('piece-a');
+  const b = one('piece-b');
+  if (!a || !b) return { pass: false, detail: 'faltam peças' };
+  const [ra, rb] = [ratio(a.color, a.cell), ratio(b.color, b.cell)];
+  const ring = b.image.includes('radial-gradient') && b.image.includes(getComputedStyle(document.querySelector(`${sel} .quatro-cell:not(.win)`), '::before').backgroundColor);
+  return { pass: ra >= 3 && rb >= 3 && a.color !== b.color && a.image === 'none' && ring, detail: `laranja ${ra.toFixed(2)}:1, amarela ${rb.toFixed(2)}:1, anel ${ring}` };
+}
+
+/** Quem está na vez (entre `pages`) joga na coluna `col`; espera a vez passar ou a partida acabar. */
+async function quatroDrop(pages, col) {
+  for (let i = 0; i < 60; i++) {
+    for (const p of pages) {
+      const btn = p.locator(`${QUATRO_MINE}.playable .quatro-col[data-col="${col}"]:not([disabled])`);
+      if (!(await btn.count())) continue;
+      await btn.click();
+      await p.waitForFunction((s) => !document.querySelector(`${s} .quatro-piece.pending`), QUATRO_MINE, { timeout: 4000 });
+      return p;
+    }
+    await sleep(50);
+  }
+  throw new Error(`ninguém pôde jogar na coluna ${col + 1}`);
+}
+
+/** Celulares deitados entre 760 e 900 px de largura: só para `quatroLayout`. */
+const QUATRO_EXTRA = [
+  { width: 780, height: 360 },
+  { width: 844, height: 390 },
+];
+/** Apelidos no limite de 20 caracteres (host e jogador). */
+const QUATRO_LONG = ['Hostina Vasconcellos', 'Maximiliano Teixeira'];
+
+/**
+ * Roda NA PÁGINA, no cartão de mesa `sel`: grade, assentos e resultado dentro do cartão (a grade em
+ * pé pode ir até a borda da janela); rótulo "Laranja"/"Amarelo" inteiro e sem nada por cima.
+ */
+function quatroCard(sel) {
+  const card = document.querySelector(sel);
+  if (!card) return { pass: false, detail: 'sem mesa' };
+  const bad = [];
+  const cr = card.getBoundingClientRect();
+  const b = card.querySelector('.quatro-board').getBoundingClientRect();
+  if (b.left < -0.5 || b.right > document.documentElement.clientWidth + 0.5) bad.push(`grade ${b.left.toFixed(1)}–${b.right.toFixed(1)}`);
+  for (const n of card.querySelectorAll('.match-seats, .match-seat, .match-turn')) {
+    const r = n.getBoundingClientRect();
+    if (r.left < cr.left - 0.5 || r.right > cr.right + 0.5) bad.push(`${n.className} fora do cartão`);
+  }
+  const seats = [...card.querySelectorAll('.match-seat')];
+  for (const seat of seats) {
+    if (seat.scrollWidth > seat.clientWidth) bad.push(`assento ${seat.scrollWidth}/${seat.clientWidth}`);
+    const label = seat.querySelector('.match-seat-label');
+    if (label.scrollWidth > label.clientWidth) bad.push(`rótulo ${label.scrollWidth}/${label.clientWidth}`);
+    const lr = label.getBoundingClientRect();
+    for (const n of seat.children) {
+      const r = n.getBoundingClientRect();
+      if (n !== label && r.width && r.left < lr.right - 0.5 && r.top < lr.bottom - 0.5) bad.push(`${n.className} sobre o rótulo`);
+    }
+  }
+  return { pass: seats.length === 2 && !bad.length, detail: bad.join('; ') || seats.map((x) => `${Math.round(x.getBoundingClientRect().width)}px`).join('/') };
+}
+
+/** Layout (SC-006) do jogador e de "Minha jogada" do host, numa partida entre os dois. */
+async function quatroLayout(browser, base, vp) {
+  const v = vpName(vp);
+  const H = await newPage(browser, base, `quatro host ${v}`, vp, { name: QUATRO_LONG[0] });
+  const P = await newPage(browser, base, `quatro jogador ${v}`, vp, { name: QUATRO_LONG[1] });
+  const page = H.page;
+  const pl = P.page;
+  try {
+    await TEMA_TELAS.host(page, base);
+    await hostCleanLobby(page);
+    await playerJoin(pl, base, QUATRO_LONG[1]);
+    await hostStartGame(page, 'Quatro em Linha');
+    await page.locator('.gamebar button', { hasText: /Jogar também/ }).or(page.locator('.gamebar button[aria-label="Jogar também"]')).first().click();
+    await page.locator('.modal-overlay:not(.motion-ghost) button[type=submit]').click();
+    await page.waitForFunction(() => document.querySelector('.host-split.playing'), null, { timeout: 5000 });
+    await sleep(700);
+    const side = vp.width >= 1100;
+    if (!side) await page.locator('#host-tab-panel').click();
+    await page.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await pl.waitForSelector(QUATRO_MINE, { timeout: 5000 });
+    await page.waitForSelector('.host-pane .quatro-board', { timeout: 5000 });
+    let r = await checkNoHorizontalOverflow(page);
+    record(`quatro painel ${v}: sem estouro horizontal`, r.pass, r.detail);
+    r = await page.locator('.host-pane').evaluate((n) => ({ pass: n.scrollWidth <= n.clientWidth + 1, detail: `${n.scrollWidth}/${n.clientWidth}` }));
+    record(`quatro painel ${v}: .host-pane sem estouro horizontal`, r.pass, r.detail);
+    r = await page.evaluate(() => {
+      const b = document.querySelector('.host-pane .quatro-board');
+      return getComputedStyle(b).pointerEvents === 'none' && [...b.querySelectorAll('.quatro-col')].every((c) => c.disabled);
+    });
+    record(`quatro painel ${v}: miniatura não tocável`, r);
+    await page.locator('.host-pane .quatro-board').scrollIntoViewIfNeeded();
+    await shot(page, `009-painel-${v}`);
+    if (!side) await page.locator('#host-tab-play').click();
+
+    const both = [page, pl];
+    for (const col of [3, 3, 2, 3, 6]) await quatroDrop(both, col);
+    await sleep(600);
+    const places = [
+      ['jogador', pl, ''],
+      ['minha jogada', page, '.host-play-pane '],
+    ];
+    const toTop = (p) =>
+      p.evaluate(() => {
+        window.scrollTo(0, 0);
+        const pane = document.querySelector('.host-play-pane');
+        if (pane) pane.scrollTop = 0;
+      });
+    /** Rótulos, nomes e grade no cartão de `places`; com `panel`, também na miniatura do host. */
+    const cardChecks = async (moment, list = places, panel = true) => {
+      for (const [who, p, scope] of list) {
+        r = await p.evaluate(quatroCard, `${scope}.match-ui.is-player .match-table:not(.watching)`);
+        record(`quatro ${who} ${moment} ${v}: assentos com rótulo inteiro, dentro do cartão`, r.pass, r.detail);
+      }
+      if (!panel) return;
+      if (!side) await page.locator('#host-tab-panel').click();
+      await page.waitForSelector('.host-pane .quatro-board', { state: 'visible', timeout: 3000 });
+      await sleep(400);
+      r = await page.evaluate(quatroCard, '.host-pane .match-table');
+      record(`quatro painel ${moment} ${v}: assentos com rótulo inteiro, dentro do cartão`, r.pass, r.detail);
+      await page.locator('.host-pane .match-table').first().scrollIntoViewIfNeeded();
+      await shot(page, `009-painel-${moment}-${v}`);
+      if (!side) await page.locator('#host-tab-play').click();
+      await sleep(400);
+    };
+    /** Celular deitado: o botão de revanche inteiro na tela, sem rolar. */
+    const rematchVisible = async (moment, name, list = places) => {
+      if (!isLS(vp)) return;
+      for (const [who, p, scope] of list) {
+        await toTop(p);
+        await p.waitForFunction(() => !document.querySelector('.toast'), null, { timeout: 8000 }).catch(() => {});
+        const btn = p.locator(`${scope}.match-table:not(.watching) .match-table-actions button`, { hasText: name });
+        r = (await btn.count()) ? await btn.first().evaluate(fullyVisibleInPage) : { pass: false, detail: 'ausente' };
+        record(`quatro ${who} ${moment} ${v}: botão de revanche visível sem rolar (LS)`, r.pass, r.detail);
+      }
+    };
+    const checks = async (moment) => {
+      for (const [who, p, scope] of places) {
+        const L = (s) => `quatro ${who} ${moment} ${v}: ${s}`;
+        const board = `${scope}${QUATRO_MINE}`;
+        await toTop(p);
+        // Avisos de passagem cobririam a grade.
+        await p.waitForFunction(() => !document.querySelector('.toast'), null, { timeout: 8000 }).catch(() => {});
+        // Em pé, "Minha jogada" (abaixo da barra do jogo e das abas) e o resultado com mascote e botões
+        // podem passar da dobra: basta a grade caber inteira depois de rolar.
+        if (!isLS(vp) && (scope || moment === 'vitoria')) await p.locator(board).scrollIntoViewIfNeeded();
+        r = await p.evaluate(quatroMeasure, board);
+        record(L('7 colunas ≥ 44 px, na altura da grade'), r.pass, r.detail);
+        r = await p.locator(board).evaluate(fullyVisibleInPage);
+        record(L('grade inteira visível'), r.pass, r.detail);
+        await commonChecks(p, L('página'), vp);
+        if (scope) {
+          r = await p.locator('.host-play-pane').evaluate((n) => ({ pass: n.scrollWidth <= n.clientWidth + 1, detail: `${n.scrollWidth}/${n.clientWidth}` }));
+          record(L('área sem estouro horizontal'), r.pass, r.detail);
+        }
+        if (isLS(vp)) {
+          r = await checkTogether(p, board, `${scope}.match-table:not(.watching) .match-turn`);
+          record(L('grade e indicador de vez juntos sem rolar (LS)'), r.pass, r.detail);
+          r = await checkTableCard(p, scope.trim() || '.match-ui');
+          record(L('cartão da mesa sem cortes (LS)'), r.pass, r.detail);
+        }
+        const small = await p.evaluate((s) => {
+          const bad = [...document.querySelectorAll(`${s}.match-ui button:not(.quatro-col)`)].map((b) => b.getBoundingClientRect()).filter((b) => b.width && (b.width < 43.5 || b.height < 43.5));
+          return bad.map((b) => `${Math.round(b.width)}×${Math.round(b.height)}`);
+        }, scope);
+        record(L('botões fora da grade ≥ 44 px'), small.length === 0, small.join(', '));
+        r = await p.evaluate(quatroColors, board);
+        record(L('peças ≥ 3:1 e com marca de forma'), r.pass, r.detail);
+        await shot(p, `009-${who.replace(' ', '-')}-${moment}-${v}`);
+      }
+    };
+    await checks('vez');
+    await cardChecks('vez');
+    // Laranja junta as colunas 3 a 7 na última linha: uma linha de cinco.
+    let winner = null;
+    for (const col of [6, 4, 6, 5]) winner = await quatroDrop(both, col);
+    await sleep(1200);
+    const wins = [];
+    for (const [, p, scope] of places) wins.push(await p.locator(`${scope}${QUATRO_MINE} .quatro-cell.win`).count());
+    record(`quatro ${v}: 5 casas vencedoras nos dois aparelhos (linha de 5)`, wins.every((n) => n === 5), wins.join('/'));
+    await checks('vitoria');
+    await cardChecks('vitoria');
+    await rematchVisible('vitoria', /^Revanche$/);
+
+    // Revanche pedida por quem perdeu: o vencedor vê "Aceitar revanche de…". Nela quem começa troca,
+    // e a mesma sequência dá a vitória ao outro: os dois aparelhos passam pelos dois resultados.
+    const [won, lost] = places[0][1] === winner ? places : [places[1], places[0]];
+    const actions = ([, p, scope]) => p.locator(`${scope}.match-table:not(.watching) .match-table-actions button`);
+    await actions(lost).filter({ hasText: /^Revanche$/ }).click();
+    await actions(won).filter({ hasText: /Aceitar revanche/ }).waitFor({ timeout: 3000 });
+    await rematchVisible('pedido de revanche', /Aceitar revanche/, [won]);
+    await actions(won).filter({ hasText: /Aceitar revanche/ }).click();
+    await sleep(900);
+    for (const col of [3, 3, 2, 3, 6, 6, 4, 6, 5]) winner = await quatroDrop(both, col);
+    await sleep(1200);
+    record(`quatro ${v}: na revanche vence o outro aparelho`, winner === lost[1]);
+    await cardChecks('segunda vitoria', places, false);
+    await rematchVisible('segunda vitoria', /^Revanche$/);
+    await shot(winner, `009-segunda-vitoria-${v}`);
+    await actions(won).filter({ hasText: /^Revanche$/ }).click();
+    await actions(lost).filter({ hasText: /Aceitar revanche/ }).waitFor({ timeout: 3000 });
+    await rematchVisible('segundo pedido de revanche', /Aceitar revanche/, [lost]);
+
+    // O jogador fecha a página: "desconectado" no cartão de "Minha jogada" e no painel.
+    await pl.goto('about:blank');
+    await page.waitForSelector('.host-play-pane .match-seat.away', { timeout: 15000 });
+    await cardChecks('desconectado', [places[1]]);
+    await endAnyGame(page);
+  } finally {
+    await H.context.close();
+    await P.context.close();
+  }
+}
+
+/** Partida completa: gravidade, recusas, anúncios, movimento, revanche, empate e "quem ganha fica". */
+async function quatroPartida(browser, base, vp, opts = {}) {
+  const v = vpName(vp);
+  const still = opts.reducedMotion === 'reduce' || Boolean(opts.appReduce);
+  const L = (s) => `quatro partida${opts.appReduce ? ' (reduzir no app)' : still ? ' (reduzir no sistema)' : ''} ${v}: ${s}`;
+  const t0 = Date.now();
+  const room = await openRoom(browser, base, vp, `quatro partida ${v}`, opts, ['Ana', 'Bia', 'Caio']);
+  const host = room.host.page;
+  const people = room.players.map((p) => p.page);
+  const pages = [host, ...people];
+  const falls = async (p) => (await motionEvents(p)).filter((e) => e.name === 'cair');
+  try {
+    await hostStartGame(host, 'Quatro em Linha');
+    await host.locator('.host-pane').getByRole('button', { name: 'Começar rodada' }).click();
+    await sleep(900);
+    const seated = [];
+    let spec = null;
+    for (const p of people) {
+      if (await p.locator(QUATRO_MINE).count()) seated.push(p);
+      else spec = p;
+    }
+    record(L('uma mesa e um espectador'), seated.length === 2 && Boolean(spec));
+    const starter = (await seated[0].locator(`${QUATRO_MINE}.playable`).count()) ? seated[0] : seated[1];
+    const other = seated.find((p) => p !== starter);
+    const label = await starter.locator('.match-turn').first().innerText();
+    record(L('Laranja começa e vê a própria cor'), /Sua vez \(Laranja\)/.test(label), label);
+    const off = await other.locator(`${QUATRO_MINE} .quatro-col:not([disabled])`).count();
+    record(L('fora da vez: nenhuma coluna tocável'), off === 0, `${off}`);
+
+    // Espectador volta à lista e abre a mesa com a partida em andamento: grade atual, parada.
+    await quatroDrop(seated, 3);
+    await sleep(600);
+    record(L('primeira jogada em menos de 1 min (SC-005)'), Date.now() - t0 < 60000, `${Date.now() - t0} ms`);
+    if (await spec.locator('.match-table.watching').count()) await spec.getByRole('button', { name: 'Ver todas as mesas' }).first().click();
+    await spec.waitForSelector('.match-table.watching', { state: 'detached', timeout: 3000 });
+    await clearMotionEvents(spec);
+    await spec.getByRole('button', { name: 'Assistir' }).first().click();
+    await spec.waitForSelector('.match-table.watching .quatro-board', { timeout: 3000 });
+    await sleep(500);
+    record(L('espectador no meio da partida: estado atual sem movimento'), (await falls(spec)).length === 0 && (await spec.locator('.quatro-cell.placed').count()) === 0 && (await spec.evaluate(quatroGrid, '.match-table.watching .quatro-board'))[5] === '...L...');
+
+    // Toque duplo do segundo jogador: uma jogada só, em cima da peça do primeiro; todos veem cair.
+    await clearAllMotion(pages);
+    await other.evaluate((s) => {
+      const btn = document.querySelector(`${s} .quatro-col[data-col="3"]`);
+      btn.click();
+      btn.click();
+    }, QUATRO_MINE);
+    await sleep(700);
+    const want = ['.......', '.......', '.......', '.......', '...A...', '...L...'];
+    for (const [p, sel] of [[starter, QUATRO_MINE], [other, QUATRO_MINE], [spec, '.match-table.watching .quatro-board'], [host, '.host-pane .quatro-board']]) {
+      const ev = await falls(p);
+      record(L(`gravidade e toque duplo = uma jogada (${sel.slice(0, 22)})`), JSON.stringify(await p.evaluate(quatroGrid, sel)) === JSON.stringify(want) && ev.length === (still ? 0 : 1) && ev.every((e) => e.duration <= 500), ev.map((e) => `cair ${e.duration} ms`).join(', '));
+    }
+    const live = await starter.locator(`${QUATRO_MINE} .quatro-live`).textContent();
+    record(L('leitor de tela anuncia a jogada do adversário'), live === 'Amarelo jogou na coluna 4, linha 2 de baixo para cima.', live);
+    const names = await starter.locator(`${QUATRO_MINE} .quatro-col`).evaluateAll((n) => n.map((x) => x.getAttribute('aria-label')));
+    record(L('rótulo das colunas'), names[3] === 'Coluna 4, 4 casas livres' && names[0] === 'Coluna 1, 6 casas livres', names.join('; '));
+
+    // Reabrir no meio da partida: nada cai.
+    await reopen(other);
+    await other.waitForSelector(QUATRO_MINE, { timeout: 6000 });
+    await sleep(700);
+    record(L('reabrir a página: nada cai'), (await falls(other)).length === 0 && JSON.stringify(await other.evaluate(quatroGrid, QUATRO_MINE)) === JSON.stringify(want));
+
+    // Coluna cheia: inativa na tela e, por pedido direto, recusada com a mensagem.
+    let sent = null;
+    const spy = (req) => {
+      if (/\/api\/action$/.test(req.url()) && req.method() === 'POST') {
+        const body = req.postDataJSON();
+        if (body.type === 'move') sent = body;
+      }
+    };
+    starter.on('request', spy);
+    for (const col of [3, 3, 3, 3]) await quatroDrop(seated, col);
+    starter.off('request', spy);
+    await sleep(300);
+    const full = await starter.evaluate((s) => {
+      const b = document.querySelector(`${s} .quatro-col[data-col="3"]`);
+      return { off: b.disabled, label: b.getAttribute('aria-label'), others: document.querySelectorAll(`${s} .quatro-col:not([disabled])`).length };
+    }, QUATRO_MINE);
+    record(L('coluna cheia inativa; as outras seguem tocáveis'), full.off && full.others === 6 && full.label === 'Coluna 4, cheia', JSON.stringify(full));
+    const gridBefore = JSON.stringify(await starter.evaluate(quatroGrid, QUATRO_MINE));
+    const refused = await starter.evaluate(async (body) => {
+      const res = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: res.status, error: (await res.json()).error };
+    }, { ...sent, payload: { ...sent.payload, move: { col: 3 } } });
+    await sleep(300);
+    const gridAfter = JSON.stringify(await starter.evaluate(quatroGrid, QUATRO_MINE));
+    record(
+      L('coluna cheia por pedido direto: recusada, grade e vez iguais'),
+      refused.status === 400 && refused.error === 'Coluna cheia.' && gridBefore === gridAfter && (await starter.locator(`${QUATRO_MINE}.playable`).count()) === 1,
+      JSON.stringify(refused)
+    );
+
+    // Diagonal do Amarelo (colunas 4 a 7, descendo): destaque, motivo em todos e mascote no vencedor.
+    for (const col of [5, 5, 4, 6, 4]) await quatroDrop(seated, col);
+    await sleep(500);
+    await clearAllMotion(pages);
+    await quatroDrop(seated, 4);
+    await sleep(1300);
+    for (const [who, p, sel, text] of [
+      ['vencedor', other, QUATRO_MINE, /^Você venceu! Quatro em linha\.$/],
+      ['perdedor', starter, QUATRO_MINE, /^Você perdeu\. Quatro em linha\.$/],
+      ['host', host, '.host-pane .quatro-board', /^\S+ venceu \(Amarelo\)\. Quatro em linha\.$/],
+    ]) {
+      const r = await p.evaluate((s) => {
+        const b = document.querySelector(s);
+        const card = b.closest('.match-table');
+        const dim = b.querySelector('.quatro-cell:not(.win) .quatro-piece');
+        return { wins: b.querySelectorAll('.quatro-cell.win .piece-b').length, dim: Number(getComputedStyle(dim).opacity), text: card.querySelector('.match-turn').innerText.trim(), live: b.querySelector('.quatro-live').textContent, mascot: card.querySelectorAll('.match-win-mascot.pose-comemorando').length };
+      }, sel);
+      record(L(`diagonal destacada e motivo no texto (${who})`), r.wins === 4 && r.dim < 0.5 && text.test(r.text) && r.live.endsWith(r.text), JSON.stringify(r));
+      record(L(`mascote comemorando só no vencedor (${who})`), r.mascot === (p === other ? 1 : 0));
+      const evs = await namedEvents(p, 'turno-linha-vencedora', 'destacar');
+      const end = evs.length ? Math.max(...evs.map((e) => e.t + e.delay + e.duration)) - Math.min(...evs.map((e) => e.t)) : 0;
+      record(L(`destaque em sequência ≤ 600 ms (${who})`), evs.length === (still ? 0 : 4) && end <= 602 && evs.every(withinLimit), `${evs.length} evento(s), fim ${Math.round(end)} ms`);
+    }
+    const listed = await spec.locator('.match-list').innerText().catch(() => '');
+    record(L('lista do espectador com o motivo'), /venceu \(Amarelo\)\. Quatro em linha\./.test(listed), listed.replace(/\s+/g, ' ').slice(0, 80));
+    await shot(other, `009-diagonal-${still ? 'reduzido-' : ''}${v}`);
+    if (still) return;
+
+    // Revanche: quem começou antes não começa; depois, grade cheia.
+    const rematch = async () => {
+      await other.getByRole('button', { name: /^Revanche$/ }).first().click();
+      await starter.getByRole('button', { name: /Aceitar revanche/ }).first().click({ timeout: 3000 });
+      await sleep(900);
+    };
+    await rematch();
+    record(L('revanche: grade limpa e quem começa invertido'), (await other.locator(`${QUATRO_MINE}.playable`).count()) === 1 && (await starter.locator(`${QUATRO_MINE} .quatro-piece`).count()) === 0);
+    await clearAllMotion(pages);
+    for (const col of quatroDrawSequence()) await quatroDrop(seated, col);
+    await sleep(700);
+    for (const [who, p, sel] of [['jogador', starter, QUATRO_MINE], ['jogador', other, QUATRO_MINE], ['host', host, '.host-pane .quatro-board']]) {
+      const r = await p.evaluate((s) => {
+        const b = document.querySelector(s);
+        return { opacity: Number(getComputedStyle(b).opacity), draw: b.classList.contains('is-draw'), text: b.closest('.match-table').querySelector('.match-turn').innerText.trim() };
+      }, sel);
+      const evs = await namedEvents(p, 'turno-empate', 'entrar');
+      record(L(`grade cheia: empate esmaecido (${who})`), r.draw && Math.abs(r.opacity - 0.6) < 0.01 && r.text === 'Grade cheia! Ninguém fez quatro em linha.' && evs.length === 1, JSON.stringify(r));
+    }
+
+    // "Quem ganha fica" com 3 jogadores: o vencedor fica e quem esperava entra sozinho.
+    await host.evaluate(() => {
+      const s = document.querySelector('.host-pane select[name="mode"]');
+      s.value = 'queue';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await sleep(500);
+    await host.locator('.host-pane').getByRole('button', { name: /Começar rodada|Nova rodada/ }).click();
+    await sleep(900);
+    const isSeated = (p) => p.evaluate((s) => Boolean(document.querySelector(s)) && !document.querySelector('.match-queue-list li.me'), QUATRO_MINE);
+    const first = [];
+    for (const p of people) if (await isSeated(p)) first.push(p);
+    const waiting = people.find((p) => !first.includes(p));
+    let winner = null;
+    for (const col of [0, 1, 0, 1, 0, 1, 0]) winner = await quatroDrop(first, col);
+    const entered = await waiting.waitForSelector(QUATRO_MINE, { timeout: 12000 }).then(
+      () => true,
+      () => false
+    );
+    await sleep(500);
+    const loser = first.find((p) => p !== winner);
+    record(L('quem ganha fica: vencedor fica, o próximo entra, o perdedor espera'), first.length === 2 && entered && (await isSeated(winner)) && !(await isSeated(loser)));
+    record(L('quem ganha fica: grade limpa para a nova dupla'), (await winner.locator(`${QUATRO_MINE} .quatro-piece`).count()) === 0);
+  } finally {
+    await endAnyGame(host).catch(() => {});
+    await room.close();
+  }
+}
+
+/** Cartão em Criar sala (FR-023) e "Como jogar" aberto durante uma partida (FR-022). */
+async function quatroFicha(browser, base, vp) {
+  const v = vpName(vp);
+  const L = (s) => `quatro ficha ${v}: ${s}`;
+  const C = await newPage(browser, base, `quatro criar ${v}`, vp);
+  try {
+    const page = C.page;
+    await TEMA_TELAS.inicio(page, base);
+    await page.click('#create-room');
+    const card = page.locator('.app-game', { hasText: 'Quatro em Linha' });
+    await card.waitFor({ timeout: 5000 });
+    await sleep(700);
+    await card.scrollIntoViewIfNeeded();
+    const info = await card.evaluate((n) => {
+      const img = n.querySelector('img');
+      const desc = document.getElementById(n.getAttribute('aria-describedby'));
+      return { color: n.dataset.color, players: n.querySelector('.app-game-players').textContent.trim(), art: Boolean(img && img.naturalWidth && /\/games\/quatro\/icon\.svg$/.test(img.src)), full: desc ? desc.textContent : '' };
+    });
+    record(L('cartão menta com a arte e a faixa de jogadores'), info.color === 'mint' && info.art && info.players === 'Em duplas por mesa ou contra o computador', JSON.stringify(info));
+    // O que o leitor de tela recebe de fato: árvore de acessibilidade do navegador.
+    const cdp = await C.context.newCDPSession(page);
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    const ax = nodes.find((n) => n.role?.value === 'button' && /Quatro em Linha/.test(n.name?.value || ''));
+    record(L('descrição completa chega ao leitor de tela'), Boolean(ax) && ax.description?.value === quatroMeta.description && info.full === quatroMeta.description, ax?.description?.value);
+    const r = await checkGameDescs(page);
+    record(L('descrições em até 2 linhas, sem corte'), r.pass, r.detail);
+    await commonChecks(page, L('Criar sala'), vp);
+    await card.click();
+    const btn = await page.locator('.confirm-label').evaluate((n) => ({ text: n.textContent, pass: n.scrollWidth <= n.clientWidth, detail: `${n.scrollWidth}/${n.clientWidth}px, ${getComputedStyle(n).fontSize}` }));
+    record(L('botão com o nome do jogo inteiro'), btn.pass && btn.text === 'Criar sala de Quatro em Linha', btn.detail);
+    await shot(page, `009-criar-${v}`);
+    // Jogo lembrado fora da primeira linha, no menor celular deitado: já abre à vista.
+    await page.evaluate(() => {
+      localStorage.setItem('juntaai.lastGame', 'quatro');
+      history.replaceState(null, ''); // sem a etapa Criar guardada: abre no Início
+    });
+    await page.setViewportSize({ width: 568, height: 320 });
+    await TEMA_TELAS.inicio(page, base);
+    await page.click('#create-room');
+    await sleep(700);
+    const last = await page.locator('.app-game[aria-pressed="true"]').evaluate(fullyVisibleInPage);
+    record(L('lembrado em 568x320: selecionado e visível sem rolar'), last.pass && (await page.locator('#confirm-create').innerText()).includes('Quatro em Linha'), last.detail);
+  } finally {
+    await C.context.close();
+  }
+
+  const room = await openRoom(browser, base, vp, `quatro como jogar ${v}`, {}, ['Ana']);
+  try {
+    const page = room.players[0].page;
+    await hostStartGame(room.host.page, 'Quatro em Linha');
+    await page.getByRole('button', { name: 'Jogar contra o computador' }).click();
+    await page.waitForSelector(QUATRO_MINE, { timeout: 5000 });
+    await page.locator('.match-howto').click();
+    const modal = page.locator('.modal-overlay:not(.motion-ghost) .modal');
+    await modal.waitFor({ timeout: 3000 });
+    await sleep(500);
+    const topics = await modal.locator('.match-howto-list li').allInnerTexts();
+    record(L('"Como jogar" com os 5 tópicos durante a partida'), JSON.stringify(topics) === JSON.stringify(quatroRules.howTo()), `${topics.length} tópicos`);
+    await commonChecks(page, L('"Como jogar"'), vp);
+    await shot(page, `009-como-jogar-${v}`);
+    await modal.getByRole('button', { name: 'Entendi' }).click();
+    await page.waitForSelector('.modal-overlay:not(.motion-ghost)', { state: 'detached', timeout: 3000 });
+    record(L('fechar "Como jogar" volta à partida'), (await page.locator(QUATRO_MINE).count()) === 1);
+  } finally {
+    await endAnyGame(room.host.page).catch(() => {});
+    await room.close();
+  }
+}
+
+/**
+ * Jogada otimista (cliente real, visões simuladas): continua numa visão da mesma posição e some quando
+ * a visão seguinte já é outra partida na mesma mesa ("quem ganha fica" depois de uma queda de conexão).
+ */
+async function quatroPendente(browser, base, vp) {
+  const { context, page } = await newPage(browser, base, 'quatro pendente', vp);
+  try {
+    await page.goto(`${base}${PAGES.central}`, { waitUntil: 'domcontentloaded' });
+    const out = await page.evaluate(async () => {
+      const { mount } = await import('/games/quatro/client.js');
+      const run = async (moves, rival) => {
+        const root = document.createElement('div');
+        document.body.append(root);
+        const ui = mount(root, { role: 'player', me: { id: 'eu' }, send: async () => ({}), toast() {}, vibrate() {} });
+        const view = (n, other) => {
+          const cells = new Array(42).fill(null);
+          for (let i = 0; i < n; i++) cells[(5 - Math.floor(i / 2)) * 7 + (i % 2)] = i % 2;
+          const seat = (index, playerId, label) => ({ index, playerId, label, name: playerId, cpuLevel: null, connected: true });
+          const table = { id: 't1', kind: 'match', seats: [seat(0, 'eu', 'Laranja'), seat(1, other, 'Amarelo')], turn: 0, outcome: null, spectators: 0, claimable: null, board: { cells, moves: n, last: null, winCells: null } };
+          return { phase: 'playing', mode: 'queue', round: 1, tables: [table], me: { seat: 0, table: 't1', watching: null, benched: false }, queue: [], scoreboard: [], howTo: [] };
+        };
+        const state = () => `${root.querySelectorAll('.quatro-piece').length} peça(s), ${root.querySelectorAll('.pending').length} pendente(s), ${root.querySelectorAll('.quatro-col:not([disabled])').length} coluna(s)`;
+        ui.update(view(moves, 'bia'));
+        root.querySelector('.quatro-col[data-col="0"]').click();
+        await new Promise((r) => setTimeout(r, 50));
+        ui.update(view(moves, 'bia'));
+        const same = state();
+        ui.update(view(0, rival));
+        const next = state();
+        ui.unmount();
+        root.remove();
+        return { same, next };
+      };
+      return { vitoria: await run(6, 'bia'), abertura: await run(0, 'caio') };
+    });
+    record('quatro pendente: visão da mesma posição mantém a jogada otimista', out.vitoria.same === '7 peça(s), 1 pendente(s), 0 coluna(s)' && out.abertura.same === '1 peça(s), 1 pendente(s), 0 coluna(s)', JSON.stringify(out));
+    for (const [k, x] of Object.entries(out)) record(`quatro pendente (${k}): outra partida na mesma mesa começa limpa e tocável`, x.next === '0 peça(s), 0 pendente(s), 7 coluna(s)', x.next);
+  } finally {
+    await context.close();
+  }
+}
+
+/** 42 colunas que enchem a grade sem nenhuma linha. */
+function quatroDrawSequence() {
+  for (;;) {
+    let state = quatroRules.init({});
+    const cols = [];
+    for (;;) {
+      const calm = quatroRules.legalMoves(state, state.next).filter((m) => !quatroRules.applyMove(state, state.next, m).winCells);
+      if (!calm.length) break;
+      const move = calm[Math.floor(Math.random() * calm.length)];
+      cols.push(move.col);
+      state = quatroRules.applyMove(state, state.next, move);
+    }
+    if (cols.length === 42) return cols;
+  }
+}
+
+/**
+ * Layout em cada viewport e tema; ficha e "Como jogar", uma vez por tema; a partida completa, uma vez (primeiro tema e primeira viewport),
+ * com movimento, com "reduzir movimento" do sistema e com "Reduzir animações" do app.
+ */
+suites.quatro = async (browser, base, vp) => {
+  const passos = arg('passos') ? new Set(String(arg('passos')).split(',').map((x) => x.trim())) : null;
+  if (!passos || passos.has('quatroLayout')) await quatroLayout(browser, base, vp);
+  if (vp !== viewports[0]) return;
+  if (!arg('vp') && (!passos || passos.has('quatroLayout'))) for (const size of QUATRO_EXTRA) await quatroLayout(browser, base, size);
+  if (RUN_THEME === RUN_THEMES[0] && (!passos || passos.has('quatroPendente'))) await quatroPendente(browser, base, { width: 360, height: 740 });
+  if (!passos || passos.has('quatroFicha')) for (const size of [{ width: 320, height: 640 }, { width: 360, height: 740 }]) await quatroFicha(browser, base, size);
+  if (RUN_THEME !== RUN_THEMES[0] || (passos && !passos.has('quatroPartida'))) return;
+  for (const opts of [{}, { reducedMotion: 'reduce' }, { appReduce: true }]) await quatroPartida(browser, base, { width: 360, height: 740 }, opts);
+};
 
 // ---------- execução ----------
 

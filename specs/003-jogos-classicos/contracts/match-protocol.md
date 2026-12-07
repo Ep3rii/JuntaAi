@@ -20,12 +20,19 @@ rodadas e placar: [data-model.md](../data-model.md).
 
 | `type` | `payload` | Efeito |
 | --- | --- | --- |
-| `move` | `{table, move}` | Jogada (o formato de `move` é do jogo; no Jogo da Velha, `{cell: 0..8}`). |
+| `move` | `{table, move}` | Jogada (o formato de `move` é do jogo; no Jogo da Velha, `{cell: 0..8}`; no Quatro em Linha, `{col: 0..6}`). |
 | `rematch` | `{table}` | Aceita a revanche (modos `tables`/`host`); com os dois aceitos, nova partida com os jogadores trocados de assento. Em mesa `cpu`, basta o aceite do humano. Recusado se alguém da mesa está numa partida em andamento em outra mesa ("Você está jogando em outra mesa." / "O adversário está jogando em outra mesa."). Quando uma partida começa (revanche aceita ou `playCpu`), os pedidos de revanche pendentes desse jogador em outras mesas são cancelados. |
 | `playCpu` | `{level}` | Permitido para quem não está sentado numa mesa pvp em andamento: `tables` (quem sobrou ou já terminou), `host` (espectadores), `queue` (quem espera na fila; se a vez dele chegar, a mesa cpu é encerrada sem resultado). Com 1 jogador na sala, é a única opção. |
 | `watch` | `{table \| null}` | Espectador escolhe/troca a mesa acompanhada (`null` = lista de mesas) (FR-002b). |
 | `claimWin` | `{table}` | Reivindica a vitória após 5 min de desconexão do adversário (FR-009). |
 | `resign` | `{table}` | Desiste da partida. |
+
+Exemplo no Quatro em Linha (a peça cai na casa livre mais baixa da coluna; `col: 3` é a "coluna 4" da
+tela):
+
+```json
+{ "as": "player", "scope": "game", "type": "move", "payload": { "table": "t1", "move": { "col": 3 } } }
+```
 
 Toda ação inválida → erro `400` com mensagem em pt-BR (fora da vez, casa ocupada, partida
 terminada, ação não permitida no modo atual).

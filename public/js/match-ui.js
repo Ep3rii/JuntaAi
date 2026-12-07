@@ -110,7 +110,11 @@ export function pendingRematchTable(view, myId) {
   );
 }
 
-/** Texto do resultado de uma mesa, do ponto de vista de quem olha (`mySeat` ou null). */
+/**
+ * Texto do resultado de uma mesa, do ponto de vista de quem olha (`mySeat` ou null). `texts` do jogo
+ * (opcionais): `draw` troca o texto do empate; `win` acrescenta o motivo à vitória normal
+ * (`reason: 'win'`), ex.: "Você venceu! Quatro em linha.".
+ */
 export function outcomeText(table, mySeat, texts = {}) {
   const o = table.outcome;
   if (!o) return '';
@@ -132,9 +136,17 @@ export function outcomeText(table, mySeat, texts = {}) {
       return iWon ? 'Você venceu: o adversário não voltou a tempo.' : `${winText} O adversário ficou ausente por mais de 5 minutos.`;
     case 'aborted':
       return 'Partida encerrada sem resultado.';
-    default:
-      return iLost ? 'Você perdeu.' : winText || 'Partida encerrada.';
+    default: {
+      const text = iLost ? 'Você perdeu.' : winText || 'Partida encerrada.';
+      return winner && o.reason === 'win' && texts.win ? `${text} ${texts.win}` : text;
+    }
   }
+}
+
+/** O assento `mySeat` venceu a mesa? (mascote "comemorando", em qualquer jogo de turnos). */
+export function isWinner(table, mySeat) {
+  const o = table.outcome;
+  return mySeat !== null && mySeat !== undefined && Boolean(o) && o.reason !== 'aborted' && o.winner === mySeat;
 }
 
 /** A área de foco mostra ao menos um cartão de mesa (com tabuleiro)? Define a classe `has-board`. */
@@ -645,7 +657,7 @@ export function createMatchUI(root, api, { createBoard, texts = {} } = {}) {
       if (away && !table.claimable) turn += ` — ${seatName(away)} desconectou; se não voltar em 5 minutos, você pode reivindicar a vitória.`;
     }
     // Vitória do próprio jogador: mascote "comemorando" ao lado do resultado.
-    const iWon = mySeat !== null && Boolean(table.outcome) && table.outcome.reason !== 'aborted' && table.outcome.winner === mySeat;
+    const iWon = isWinner(table, mySeat);
     // Só reescreve quando muda: cada atualização da sala redesenha o cartão, e um mascote novo
     // repetiria o pulo (e a região "viva" anunciaria o resultado de novo).
     // "Sua vez" (007, FR-013): além do preenchimento amarelo-sol, um ícone de jogada.

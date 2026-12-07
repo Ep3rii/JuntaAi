@@ -46,6 +46,20 @@ test('Jogo da Velha não usa "1+" no playersLabel', () => {
   assert.ok(!velha.playersLabel.includes('1+'), `playersLabel: "${velha.playersLabel}"`);
 });
 
+test('Quatro em Linha: faixa de jogadores, descrição curta e cor menta, diferente dos vizinhos (009)', () => {
+  const index = list.findIndex((g) => g.id === 'quatro');
+  assert.deepEqual(list.slice(0, 3).map((g) => g.id), ['bingo', 'velha', 'quatro']);
+  const game = list[index];
+  assert.equal(game.name, 'Quatro em Linha');
+  assert.equal(game.playersLabel, 'Em duplas por mesa ou contra o computador');
+  assert.ok(!game.playersLabel.includes('1+'));
+  assert.equal(game.shortDescription, 'Solte as peças e forme quatro em linha antes do adversário.');
+  assert.ok(game.shortDescription.length <= 90);
+  assert.notEqual(game.description, game.shortDescription, 'o leitor de tela recebe a descrição completa');
+  assert.equal(game.color, 'mint');
+  assert.deepEqual(list.slice(0, index).map((g) => g.color), ['sun', 'orange']);
+});
+
 test('jogos vizinhos no catálogo (grade de 2 colunas) não repetem a cor', () => {
   const colors = list.map((g, i) => effectiveColor(g, i));
   for (let i = 0; i < colors.length; i += 1) {

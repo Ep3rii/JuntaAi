@@ -266,6 +266,9 @@ export function createCreateView(ctx) {
       }
       // O rascunho restaurado já aparece selecionado, sem `selecionar` (linha de base da etapa).
       render();
+      // Catálogo maior que a tela: o jogo já selecionado aparece sem rolar (006, US1 cenário 2).
+      // O primeiro já está no topo: sem medir a página bem no começo da transição (008, SC-006).
+      if (selected && selected !== games[0].id) gameButtons.get(selected).scrollIntoView({ block: 'nearest', behavior: 'instant' });
       if (animate) stagger([...grid.children], { moment: 'central-lista-jogos' });
     },
     leave() {

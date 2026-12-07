@@ -1,0 +1,482 @@
+/* Quatro em Linha — estilos da grade (specs/009-quatro-em-linha/contracts/quatro-board-ui.md).
+   Só tokens do tema (007). A interface de mesas comum fica em /css/app.css › Base de partidas.
+   Movimento (008): queda, linha vencedora e empate pela biblioteca (/js/motion.js); aqui só os
+   estados estáticos. */
+
+.quatro-board {
+  --q-piece-a: var(--piece-a, var(--orange)); /* Laranja */
+  --q-piece-b: var(--piece-b, var(--sun)); /* Amarelo */
+  --q-board: var(--board, var(--card-2)); /* moldura */
+  --q-line: var(--board-line, var(--line)); /* bordas */
+  --q-cell: var(--board-cell, var(--bg-2)); /* casa vazia e anel vazado da amarela */
+  --q-win: var(--board-win, var(--card)); /* fundo das casas vencedoras */
+
+  position: relative;
+  display: grid;
+  /* Sem vão: o respiro fica dentro das casas, e cada coluna é um alvo de toque >= 44 px. */
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
+  /* Altura até ~62vh; nunca abaixo de 7 × 44 px + moldura (10 px). */
+  width: min(100%, 420px, max(318px, 62vh * 7 / 6));
+  margin: 0 auto;
+  padding: 4px;
+  background: var(--q-board);
+  border: 1px solid var(--q-line);
+  border-radius: 16px;
+  /* A peça que cai entra pela borda de cima, sem passar sobre o texto da mesa. */
+  overflow: hidden;
+  overflow: clip;
+}
+
+.quatro-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-content: stretch;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+}
+
+.quatro-col:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+/* O realce de passar o mouse não muda a cor das peças. */
+.quatro-col:hover:not(:disabled) {
+  filter: none;
+}
+
+.quatro-col:focus-visible {
+  outline-offset: -3px;
+}
+
+.quatro-cell {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+}
+
+.quatro-cell::before {
+  content: '';
+  position: absolute;
+  inset: 4%;
+  border: 1px solid var(--q-line);
+  border-radius: 24%;
+  background: var(--q-cell);
+}
+
+/* Próxima casa livre de cada coluna (sugestão estática). */
+.quatro-cell.next::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+/* Círculo pela altura: a casa nunca é mais alta que larga. */
+.quatro-piece {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  height: 80%;
+  aspect-ratio: 1;
+  border: 0 solid var(--text);
+  border-radius: 50%;
+}
+
+.quatro-piece.piece-a {
+  background: var(--q-piece-a);
+}
+
+/* Amarela: anel interno vazado (45% do diâmetro), para não depender da cor (FR-019). */
+.quatro-piece.piece-b {
+  background: radial-gradient(circle closest-side, var(--q-cell) 44%, var(--q-piece-b) 46%) border-box var(--q-piece-b);
+}
+
+.quatro-piece.pending {
+  opacity: 0.6;
+}
+
+.quatro-cell.last .quatro-piece {
+  border-width: 2px;
+}
+
+.quatro-cell.win::before {
+  background: var(--q-win);
+}
+
+.quatro-cell.win .quatro-piece {
+  border-width: 4px;
+}
+
+.quatro-board.has-win .quatro-cell:not(.win) .quatro-piece {
+  opacity: 0.4;
+}
+
+/* Grade cheia: tudo esmaecido por igual; o `entrar(dim)` (turno-empate) termina nesta opacidade. */
+.quatro-board.is-draw {
+  opacity: 0.6;
+}
+
+/* O rótulo do assento é uma palavra ("Laranja"), não uma letra: nunca encolhe (nem o troféu); só o
+   nome é cortado, com reticências. */
+.match-seat-label {
+  flex: none;
+  padding-inline: 7px;
+}
+
+.match-seat > .ic {
+  flex: none;
+}
+
+/* Um nome comprido não alarga a coluna do cartão (a grade em pé se alinha por ela). */
+.match-ui .match-table {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Lista de mesas do host: miniatura só para ver (sem o mínimo de 44 px). */
+.match-ui.is-host .quatro-board {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  width: min(100%, 260px);
+  pointer-events: none;
+}
+
+.match-ui.is-host .quatro-cell.last .quatro-piece {
+  border-width: 1px;
+}
+
+.match-ui.is-host .quatro-cell.win .quatro-piece {
+  border-width: 3px;
+}
+
+/* ---------- em pé, telas estreitas: o cartão deixa menos de 7 × 44 px ----------
+   A grade "vaza" do cartão e ocupa a largura da tela menos as áreas seguras. */
+@media (max-width: 399px) {
+  .match-ui.is-player .quatro-board {
+    width: auto;
+    margin-inline: calc(50% - 50vw + env(safe-area-inset-left)) calc(50% - 50vw + env(safe-area-inset-right));
+    padding-inline: 0;
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+
+  /* Com barra de rolagem clássica (navegador de computador), 100vw passa da área útil. */
+  main {
+    overflow-x: hidden;
+    overflow-x: clip;
+  }
+
+  /* "Minha jogada" rola numa área própria, que cortaria a grade: ela vai até a borda da tela. */
+  body.in-game .host-play-pane {
+    margin-inline: calc(-1 * max(16px, env(safe-area-inset-left))) calc(-1 * max(16px, env(safe-area-inset-right)));
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+    overflow-x: hidden;
+  }
+
+  /* Cartão compacto: durante a partida, a grade inteira cabe em 320×640 sem rolar. */
+  .match-ui.is-player {
+    gap: 10px;
+  }
+
+  .match-ui.is-player .match-table {
+    gap: 6px;
+    padding-top: 10px;
+  }
+
+  .match-ui.is-player .match-vs,
+  .match-ui.is-player .match-seat .avatar {
+    display: none;
+  }
+
+  .match-ui.is-player .match-seats {
+    gap: 4px 6px;
+  }
+
+  .match-ui.is-player .match-seat {
+    min-height: 32px;
+    padding-block: 2px;
+  }
+
+  /* Com um apelido comprido, "Vez de …" ocupa duas linhas. */
+  .match-ui.is-player .match-turn {
+    line-height: 1.25;
+  }
+}
+
+/* Uma coluna só: o convite contra o computador, que surge no fim da partida, fica abaixo da mesa
+   para não empurrar a linha vencedora para fora da tela. */
+@media (max-width: 839px) {
+  .match-ui.is-player.has-board > .match-cpu,
+  .match-ui.is-player.has-board > .match-tables,
+  .match-ui.is-player.has-board > .match-side {
+    order: 1;
+  }
+}
+
+/* ---------- telas largas (fora da paisagem baixa): mesa de um lado, listas do outro ---------- */
+@media (min-width: 840px) and (min-height: 501px), (min-width: 840px) and (orientation: portrait) {
+  .match-ui.is-player.has-board:not(.is-embedded) {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+    align-items: start;
+  }
+
+  .match-ui.is-player.has-board:not(.is-embedded) > :not(.match-focus, .match-tables, .match-side) {
+    grid-column: 1 / -1;
+  }
+
+  .match-ui.is-player.has-board:not(.is-embedded) > .match-focus {
+    grid-column: 1;
+    grid-row: span 2;
+  }
+
+  .match-ui.is-player.has-board:not(.is-embedded) > .match-tables,
+  .match-ui.is-player.has-board:not(.is-embedded) > .match-side {
+    grid-column: 2;
+  }
+
+  .match-ui.is-player.has-board:not(.is-embedded) > .match-side {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 1000px) and (min-height: 501px), (min-width: 1000px) and (orientation: portrait) {
+  .match-ui.is-host.has-board {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+    align-items: start;
+  }
+
+  .match-ui.is-host.has-board > .match-status,
+  .match-ui.is-host.has-board > .match-notice {
+    grid-column: 1 / -1;
+  }
+
+  .match-ui.is-host.has-board > .match-controls,
+  .match-ui.is-host.has-board > .match-side {
+    grid-column: 2;
+  }
+
+  .match-ui.is-host.has-board > .match-focus {
+    grid-column: 1;
+    grid-row: 2 / span 3;
+  }
+
+  .match-ui.is-host.has-board > .match-side {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- faixa de paisagem baixa (LS): celular deitado, até 500 px de altura ----------
+   Contrato: specs/005-navegacao-etapas/contracts/layout.md. A altura manda: a grade fica à esquerda
+   no cartão, com jogadores, vez e ações à direita. As casas podem ter menos de 44 px de altura; as
+   colunas, nunca menos de 44 px de largura. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .match-ui {
+    /* Altura fora do cartão da mesa: topo + respiro de main. */
+    --quatro-chrome: calc(var(--topbar-h) + 32px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+    --quatro-vh: 100vh;
+  }
+
+  /* Dentro da visão de jogo do host: linha da barra do jogo e abas + respiro. */
+  .match-ui.is-host,
+  .match-ui.is-embedded {
+    --quatro-chrome: calc(var(--ingame-chrome-h, 90px) + 16px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  }
+
+  @supports (height: 100dvh) {
+    .match-ui {
+      --quatro-vh: 100dvh;
+    }
+  }
+
+  /* Jogador: mesa à esquerda; status, aviso, convite, mesas, fila e placar à direita. */
+  .match-ui.is-player.has-board {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+    grid-template-rows: repeat(5, auto) 1fr;
+    align-items: start;
+    column-gap: 14px;
+  }
+
+  .match-ui.is-player.has-board > * {
+    grid-column: 2;
+  }
+
+  .match-ui.is-player.has-board > .match-focus {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+
+  /* Host: mesas à esquerda (uma por linha), controles e placar à direita. */
+  .match-ui.is-host.has-board {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+    align-items: start;
+    column-gap: 14px;
+  }
+
+  .match-ui.is-host.has-board > .match-status,
+  .match-ui.is-host.has-board > .match-notice {
+    grid-column: 1 / -1;
+  }
+
+  .match-ui.is-host.has-board > .match-controls,
+  .match-ui.is-host.has-board > .match-side {
+    grid-column: 2;
+  }
+
+  .match-ui.is-host.has-board > .match-focus {
+    grid-column: 1;
+    grid-row: 2 / span 3;
+  }
+
+  .match-ui.has-board > .match-side {
+    grid-template-columns: 1fr;
+  }
+
+  .match-ui.is-host.has-board > .match-focus.match-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .match-ui.has-board .match-table {
+    container-type: inline-size;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas:
+      'board head'
+      'board seats'
+      'board turn'
+      'board actions';
+    align-items: start;
+    column-gap: 14px;
+  }
+
+  .match-ui.has-board .match-table > .match-board {
+    grid-area: board;
+  }
+
+  .match-ui.has-board .match-table > .match-table-head {
+    grid-area: head;
+  }
+
+  .match-ui.has-board .match-table > .match-seats {
+    grid-area: seats;
+  }
+
+  .match-ui.has-board .match-table > .match-turn {
+    grid-area: turn;
+  }
+
+  .match-ui.has-board .match-table > .match-table-actions {
+    grid-area: actions;
+  }
+
+  .match-ui.has-board .match-table-actions button {
+    min-width: 0;
+    flex-basis: auto;
+  }
+
+  /* Coluna dos jogadores estreita: a largura é do rótulo e do nome. */
+  .match-ui.has-board .match-table .match-vs,
+  .match-ui.has-board .match-table .match-seat .avatar {
+    display: none;
+  }
+
+  /* "desconectado" desce para a linha de baixo quando não cabe ao lado do nome. */
+  .match-ui.has-board .match-seat.away {
+    flex-wrap: wrap;
+    row-gap: 0;
+    border-radius: 16px;
+  }
+
+  .match-ui.has-board .match-seat.away .match-seat-name {
+    flex: 1 1 0;
+    min-width: 60px;
+  }
+
+  /* Altura da casa: altura útil - 30 px (respiro e borda do cartão) - 10 px (moldura), em 6 linhas. */
+  .match-ui.has-board .quatro-board {
+    --q-cell-h: max(28px, (var(--quatro-vh) - var(--quatro-chrome) - 40px) / 6);
+    width: max(318px, var(--q-cell-h) * 7 + 10px);
+    margin: 0;
+  }
+
+  .match-ui.is-host.has-board .quatro-board {
+    --q-cell-h: 18px;
+    width: calc(var(--q-cell-h) * 7 + 10px);
+  }
+
+  .match-ui.has-board .quatro-cell {
+    aspect-ratio: auto;
+    height: var(--q-cell-h);
+  }
+
+  /* Sobram ao menos ~220 px no cartão do jogador (se a grade não estiver no mínimo de 318 px) e
+     ~150 px no painel do host para os jogadores, a vez e as ações. */
+  @supports (width: 1cqi) {
+    .match-ui.has-board .quatro-board {
+      --q-cell-h: max(28px, min((var(--quatro-vh) - var(--quatro-chrome) - 40px) / 6, (100cqi - 244px) / 7));
+    }
+
+    .match-ui.is-host.has-board .quatro-board {
+      --q-cell-h: clamp(14px, (100cqi - 174px) / 7, 34px);
+    }
+  }
+}
+
+/* Paisagem baixa estreita: a grade (>= 318 px) e os jogadores usam a largura toda; status, mesas,
+   fila e placar descem para baixo do cartão, que fica inteiro à vista. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 900px) {
+  .match-ui.is-player.has-board {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .match-ui.is-player.has-board > *,
+  .match-ui.is-player.has-board > .match-focus {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .match-ui.is-player.has-board > .match-focus {
+    order: -1;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 760px) {
+  .match-ui.is-host.has-board {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 230px);
+  }
+}
+
+/* Celulares pequenos deitados: ~170 a 260 px ao lado da grade. O resultado do vencedor fica em 2 linhas, sem o
+   mascote (texto e troféu já dizem quem venceu), para a revanche caber na tela. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 660px) {
+  .match-ui.is-player.has-board .match-table > .match-turn.won {
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 0.95rem;
+    line-height: 1.2;
+  }
+
+  .match-ui.is-player.has-board .match-turn.won > .mascot-halo {
+    display: none;
+  }
+
+  .match-ui.is-player.has-board .match-seat {
+    gap: 4px;
+  }
+
+  /* "Aceitar revanche de <apelido comprido>" em até 3 linhas. */
+  .match-ui.is-player.has-board .match-table-actions button {
+    padding: 4px 8px;
+    font-size: 0.9rem;
+    line-height: 1.15;
+  }
+}

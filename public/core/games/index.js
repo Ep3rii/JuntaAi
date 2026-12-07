@@ -7,8 +7,9 @@
  */
 import * as bingo from './bingo.js';
 import * as velha from './velha.js';
+import * as quatro from './quatro.js';
 
-const plugins = [bingo, velha];
+const plugins = [bingo, velha, quatro];
 
 export const games = {};
 for (const plugin of plugins) {

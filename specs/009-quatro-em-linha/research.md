@@ -95,6 +95,16 @@ Níveis:
   (b) busca por tempo (`Date.now`) — resultados diferentes entre máquinas, testes instáveis, e o
   contrato pede só o `random` injetado; (c) Monte Carlo — mais variável e difícil de ordenar níveis
   com garantia; (d) `Promise`/busca em partes — desnecessário com o teto de nós.
+- **Valores finais** (2026-12-06, T025): profundidade máxima 8 e teto de 150 000 nós, sem redução
+  (`AI_LIMITS` em `public/core/games/quatro.js`, conferido em `tests/quatro-ai.test.js`). No
+  computador de desenvolvimento: médio × fácil 194 × 6 (N = 200), difícil × médio 40 × 0, difícil ×
+  fácil 40 × 0; maior `ai.choose` do difícil entre 12 e 27 ms (meta ≤ 300 ms); arquivo de testes em
+  ~3 s. Em 3 405 buscas do difícil, o máximo foi 73 191 nós: a profundidade 8 sempre terminou antes do
+  teto. A avaliação é sempre do ponto de vista do assento do computador (os pesos não são
+  simétricos); a grade de busca guarda as alturas e a contagem das 69 janelas, atualizadas a cada
+  peça; a tabela de transposição é limpa a cada profundidade; o difícil também descarta na raiz as
+  colunas que entregam a vitória, quando há outra. Falta medir no aparelho de referência (meta
+  ≤ 500 ms).
 
 ## Decisão 6 — Como os níveis e o tempo são medidos nos testes
 
@@ -145,7 +155,7 @@ partidas decididas** contra o mais fraco; resposta em ≤ 2 s no aparelho host d
   - **Paisagem baixa** (faixa LS da 005): a altura manda; a grade fica à esquerda dentro do cartão,
     com jogadores, vez e ações à direita; as casas podem ficar com menos de 44 px de altura (ex.:
     ~38 px em 740×360, ~34 px em 568×320), mas a largura da coluna nunca passa abaixo de 44 px. Com
-    largura ≤ 760 px, a coluna lateral externa (mesas, fila, placar) desce para baixo do cartão: a
+    largura ≤ 900 px, a coluna lateral externa (mesas, fila, placar) desce para baixo do cartão: a
     garantia da 005 é grade e vez visíveis juntas sem rolar; listas podem ficar abaixo.
   - **Lista de mesas do host** (cartões menores, só para ver): a grade é miniatura não tocável e pode
     ter colunas menores que 44 px; quando o host joga ("Minha jogada", `.is-embedded`), valem as
@@ -204,6 +214,11 @@ partidas decididas** contra o mais fraco; resposta em ≤ 2 s no aparelho host d
   acrescentar os papéis da 007 em `app.css` nesta feature (mexe na folha comum que a 007 vai
   reescrever, com risco de conflito); anel em `--accent-ink` (marinho sobre o amarelo-escuro
   `#8A5A00` do tema claro fica abaixo de 3:1).
+- **Situação na implementação** (2026-12-06, T002): a 007 está na `main` (3.3.0). Os seis papéis
+  existem em `public/css/app.css` nos dois temas com os mesmos nomes desta tabela (`--piece-a`,
+  `--piece-b`, `--board`, `--board-line`, `--board-cell`, `--board-win`); nenhum apelido `--q-*`
+  muda. O teste de cores fixas (`tests/theme-tokens.test.js`) já varre `public/games/*/` e
+  `public/core/games/` sozinho e aceita a reserva `var(--x, var(--y))`.
 
 ## Decisão 10 — Movimento (feature 008)
 
@@ -227,6 +242,12 @@ partidas decididas** contra o mais fraco; resposta em ≤ 2 s no aparelho host d
     estado final; nada atrasa a próxima jogada (FR-021, 008 › FR-005/FR-007/FR-008).
 - **Motivo**: FR-021 e 008 › FR-031 (jogos 009–019 usam os movimentos nomeados); a versão local é o
   mínimo para cumprir a spec se a 008 vier depois, e é trocada por ela sem mudar a lógica.
+- **Situação na implementação** (2026-12-06, T002): a 008 está na `main` (3.4.0), então vale o ramo
+  "com a 008", sem animação local. `public/js/motion.js` exporta `cair(el, {rows, cell})` (`cell` =
+  altura da casa quando a peça é menor que ela), `destacar` e `entrar(el, {from: 'dim'})` (momento
+  `turno-empate`); "Reduzir animações" e `prefers-reduced-motion` já são tratados pela biblioteca.
+  `.quatro-cell` não está em `RING_TARGETS` (`motion-core.js`): nela `destacar` faz só a escala, e o
+  contorno da vitória é o estático do `style.css`.
 
 ## Decisão 11 — Acessibilidade
 

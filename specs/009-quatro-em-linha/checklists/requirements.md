@@ -52,3 +52,7 @@
   entrada na fila e SC-005; (7) séries do difícil com N = 40 para caber no tempo de `npm test`. Os
   itens acima continuam marcados: a spec segue sem detalhes de implementação e todos os requisitos
   têm critério testável.
+- Implementação (2026-12-06), diferenças de forma que não mudam os requisitos: (1) na tela, a coluna
+  cheia fica inativa (contracts/quatro-board-ui.md), então o aviso "Coluna cheia." de US1 cenário 3 só
+  aparece se o pedido chegar ao host; (2) jogada depois do fim é recusada antes pela base, com "Esta
+  partida já terminou."; a mensagem das regras é "A partida já terminou.".
